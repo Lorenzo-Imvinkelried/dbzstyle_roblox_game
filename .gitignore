@@ -1,0 +1,17 @@
+# Roblox Studio locks y archivos temporales/respaldo
+*.rbxl.lock
+*.rbxlx.lock
+*_v2.rbxlx
+Place1.rbxl
+*.tmp
+*.bak
+
+# Python
+__pycache__/
+*.py[cod]
+
+# Sistema operativo / editores
+.DS_Store
+Thumbs.db
+.vscode/
+.idea/
