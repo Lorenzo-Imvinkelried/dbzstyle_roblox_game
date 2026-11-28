@@ -58,6 +58,8 @@ function PowerCard.new(parent: ScreenGui): PowerCardObject
 	powerValue.BackgroundTransparency = 1
 	powerValue.Text = "10"
 	powerValue.TextColor3 = GameConfig.Colors.SuperGold
+	powerValue.TextStrokeTransparency = 0.25
+	powerValue.TextStrokeColor3 = Color3.fromRGB(8, 10, 16)
 	powerValue.Font = Enum.Font.FredokaOne
 	powerValue.TextSize = 30
 	powerValue.TextXAlignment = Enum.TextXAlignment.Left
@@ -69,6 +71,8 @@ function PowerCard.new(parent: ScreenGui): PowerCardObject
 	rankBadge.BackgroundColor3 = Color3.fromRGB(28, 36, 56)
 	rankBadge.Text = "APRENDIZ"
 	rankBadge.TextColor3 = Color3.fromRGB(190, 225, 255)
+	rankBadge.TextStrokeTransparency = 0.35
+	rankBadge.TextStrokeColor3 = Color3.fromRGB(8, 10, 16)
 	rankBadge.Font = Enum.Font.GothamBlack
 	rankBadge.TextSize = 11
 	rankBadge.Parent = topCard
@@ -76,7 +80,7 @@ function PowerCard.new(parent: ScreenGui): PowerCardObject
 	local rankStroke = UIPrimitives.AddStroke(rankBadge, Color3.fromRGB(95, 185, 255), 1.2, 0.3)
 
 	local bonusRow = Instance.new("Frame")
-	bonusRow.Size = UDim2.fromOffset(330, 24)
+	bonusRow.Size = UDim2.fromOffset(358, 26)
 	bonusRow.Position = UDim2.fromOffset(18, 150)
 	bonusRow.BackgroundTransparency = 1
 	bonusRow.Parent = parent
@@ -87,17 +91,19 @@ function PowerCard.new(parent: ScreenGui): PowerCardObject
 	bonusLayout.Parent = bonusRow
 
 	local formPill = Instance.new("TextLabel")
-	formPill.Size = UDim2.fromOffset(172, 24)
-	formPill.BackgroundColor3 = Color3.fromRGB(16, 20, 32)
-	formPill.BackgroundTransparency = 0.1
+	formPill.Size = UDim2.fromOffset(196, 26)
+	formPill.BackgroundColor3 = Color3.fromRGB(14, 18, 30)
+	formPill.BackgroundTransparency = 0.08
 	formPill.Text = "FORMA: KAIO-KEN"
-	formPill.TextColor3 = GameConfig.Colors.SuperGold
+	formPill.TextColor3 = Color3.fromRGB(246, 250, 255)
+	formPill.TextStrokeTransparency = 0.25
+	formPill.TextStrokeColor3 = Color3.fromRGB(8, 10, 16)
 	formPill.Font = Enum.Font.GothamBlack
-	formPill.TextSize = 10
+	formPill.TextSize = 11
 	formPill.TextTruncate = Enum.TextTruncate.AtEnd
 	formPill.Parent = bonusRow
 	UIPrimitives.AddCorner(formPill, 7)
-	local formPillStroke = UIPrimitives.AddStroke(formPill, GameConfig.Colors.SuperGold, 1.4, 0.35)
+	local formPillStroke = UIPrimitives.AddStroke(formPill, GameConfig.Colors.SuperGold, 1.6, 0.25)
 
 	local gravPill = Instance.new("TextLabel")
 	gravPill.Size = UDim2.fromOffset(152, 24)
@@ -143,26 +149,28 @@ function PowerCard:UpdateHeader(player: Player)
 	local equippedForm = FormsData.Get(if typeof(equippedId) == "string" then equippedId else nil)
 
 	self._powerValue.Text = MathUtils.FormatNumber(poderEff)
-	self._powerValue.TextColor3 = if activeForm then activeForm.PrimaryColor else GameConfig.Colors.SuperGold
+	self._powerValue.TextColor3 = if activeForm
+		then MathUtils.LiftTextColor(activeForm.PrimaryColor, 0.74)
+		else GameConfig.Colors.SuperGold
 	self._powerTitle.Text = if activeForm
 		then ("PODER TOTAL • BASE " .. MathUtils.FormatNumber(poderBase))
 		else "NIVEL DE PODER"
 	self._rankBadge.Text = string.upper(rango)
-	self._rankBadge.TextColor3 = rankColor
+	self._rankBadge.TextColor3 = MathUtils.LiftTextColor(rankColor, 0.72)
 	self._rankStroke.Color = rankColor
 
 	if activeForm then
 		self._formPill.Text = string.format("★ %s (%s)", string.upper(activeForm.ShortName), MathUtils.FormatMult(activeForm.DamageMult))
-		self._formPill.TextColor3 = activeForm.PrimaryColor
+		self._formPill.TextColor3 = MathUtils.LiftTextColor(activeForm.PrimaryColor, 0.82)
 		self._formPillStroke.Color = activeForm.PrimaryColor
 		self._formPillStroke.Transparency = 0
 		self._topStroke.Color = activeForm.PrimaryColor
 		self._kiFill.BackgroundColor3 = activeForm.PrimaryColor
 	else
 		self._formPill.Text = "FORMA: " .. string.upper(equippedForm.ShortName)
-		self._formPill.TextColor3 = Color3.fromRGB(205, 218, 238)
+		self._formPill.TextColor3 = Color3.fromRGB(234, 242, 255)
 		self._formPillStroke.Color = equippedForm.PrimaryColor
-		self._formPillStroke.Transparency = 0.55
+		self._formPillStroke.Transparency = 0.45
 		self._topStroke.Color = Color3.fromRGB(70, 165, 255)
 		self._kiFill.BackgroundColor3 = GameConfig.Colors.KiCyan
 	end

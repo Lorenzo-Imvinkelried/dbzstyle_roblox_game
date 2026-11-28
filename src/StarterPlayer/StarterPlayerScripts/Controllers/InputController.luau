@@ -22,6 +22,7 @@ local ActionDispatcher = require(InputFolder:WaitForChild("ActionDispatcher"))
 local CursorAim = require(InputFolder:WaitForChild("CursorAim"))
 local HeldActions = require(InputFolder:WaitForChild("HeldActions"))
 local AbilityInput = require(InputFolder:WaitForChild("AbilityInput"))
+local LocalPredictor = require(InputFolder:WaitForChild("LocalPredictor"))
 
 local InputController = {}
 
@@ -113,7 +114,11 @@ function InputController:_performAttack()
 	hrp.CFrame = CFrame.lookAt(hrp.Position, hrp.Position + flatAim)
 
 	local animSpeed = MathUtils.ComputeAttackSpeedMult(agi)
+	local swingPitch = math.clamp(0.92 + (_comboStep - 1) * 0.08 + (animSpeed - 1) * 0.14, 0.85, 1.45)
+	_controllers.SoundController:PlayOnCharacter("PunchSwing", char, 0.9, swingPitch)
+	local predictedSlamCrater = false
 	if isGroundSlam then
+		predictedSlamCrater = LocalPredictor.PredictGroundSlam(_controllers, hrp, flatAim)
 		_controllers.AnimationController:Play(char, "PunchDown", animSpeed)
 		_controllers.VFXController:AddCameraShake(GameConfig.CameraShake.ComboFinisher)
 	else
@@ -127,6 +132,8 @@ function InputController:_performAttack()
 		combo = _comboStep,
 		dir = shootDir,
 		groundSlam = isGroundSlam,
+		clientPos = hrp.Position,
+		predictedCrater = predictedSlamCrater,
 	})
 end
 
@@ -146,6 +153,7 @@ function InputController:_performDash()
 	setLocalCooldownAttr("Dash", GameConfig.Cooldowns.AgilityDash)
 
 	local _, flatAim = CursorAim.GetDirections(hrp)
+	_controllers.SoundController:PlayOnCharacter("Dash", char, 0.95)
 	_controllers.MovementController:ExecuteDash(char, hrp, hum, flatAim)
 	_trainActionEvent:FireServer("Dash")
 end
@@ -180,6 +188,7 @@ function InputController:_performKiBlast()
 	hrp.CFrame = CFrame.lookAt(hrp.Position, hrp.Position + flatAim)
 
 	local animSpeed = MathUtils.ComputeKiSpeedMult(agi)
+	_controllers.SoundController:PlayOnCharacter("KiBlastFire", char, 0.95, math.clamp(0.95 + (animSpeed - 1) * 0.16, 0.9, 1.35))
 	_controllers.AnimationController:Play(char, "KiBlast", animSpeed)
 	_controllers.VFXController:AddCameraShake(GameConfig.CameraShake.KiBlast)
 	_trainActionEvent:FireServer("KiBlast", { dir = shootDir })
@@ -194,7 +203,13 @@ function InputController:_performToggleSuper()
 	_lastTransformTime = now
 	setLocalCooldownAttr("Transform", GameConfig.Cooldowns.Transform)
 	HeldActions.StopAll(_controllers, _janitor, _trainActionEvent, nil)
-	_trainActionEvent:FireServer("ToggleSuper")
+
+	local _, hrp = getLivingCharacter()
+	local predictedCrater = LocalPredictor.PredictTransform(_controllers, hrp)
+	_trainActionEvent:FireServer("ToggleSuper", {
+		clientPos = if hrp then hrp.Position else nil,
+		predictedCrater = predictedCrater,
+	})
 end
 
 function InputController:ToggleAbilitySlot(slotIndex: number)
@@ -278,6 +293,10 @@ function InputController:Start()
 			self:_performKiBlast()
 		elseif input.KeyCode == Enum.KeyCode.T then
 			self:_performToggleSuper()
+		elseif input.KeyCode == Enum.KeyCode.V then
+			AbilityInput.ToggleCameraMode(_controllers)
+		elseif input.KeyCode == Enum.KeyCode.Space then
+			_controllers.MovementController:OnSpacePressed()
 		end
 	end))
 
@@ -301,6 +320,7 @@ function InputController:Start()
 
 	_janitor:Add(LocalPlayer.CharacterAdded:Connect(function()
 		_holdingAttack = false
+		_controllers.MovementController:StopFlight(true)
 		AbilityInput.ResetOnRespawn()
 		HeldActions.ResetOnRespawn(_janitor)
 	end))

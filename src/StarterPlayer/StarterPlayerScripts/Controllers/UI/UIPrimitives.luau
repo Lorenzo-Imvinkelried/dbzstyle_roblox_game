@@ -24,6 +24,12 @@ function UIPrimitives.AddStroke(inst: GuiObject, color: Color3, thickness: numbe
 	return s
 end
 
+-- Elige texto oscuro o blanco nitido segun la luminancia real del fondo del boton
+function UIPrimitives.ContrastTextColor(bg: Color3): Color3
+	local luma = 0.299 * bg.R + 0.587 * bg.G + 0.114 * bg.B
+	return if luma >= 0.54 then Color3.fromRGB(14, 18, 28) else Color3.fromRGB(246, 250, 255)
+end
+
 function UIPrimitives.MakeBar(parent: GuiObject, yOffset: number, labelStr: string, barColor: Color3): (Frame, TextLabel)
 	local container = Instance.new("Frame")
 	container.Size = UDim2.new(1, -28, 0, 22)

@@ -15,6 +15,7 @@ local Types = require(Shared:WaitForChild("Utils"):WaitForChild("Types"))
 local Network = require(ReplicatedStorage:WaitForChild("Remotes"):WaitForChild("Network"))
 
 local CombatFolder = script.Parent:WaitForChild("Combat")
+local ActionHelpers = require(CombatFolder:WaitForChild("ActionHelpers"))
 local KiCombat = require(CombatFolder:WaitForChild("KiCombat"))
 local AbilityCombat = require(CombatFolder:WaitForChild("AbilityCombat"))
 
@@ -126,14 +127,15 @@ function CombatService:_handleAttack(player: Player, hrp: BasePart, payload: any
 		end
 	end
 
+	local strikeOrigin = ActionHelpers.ResolveClientPos(hrp, payload, 16)
 	local impactColor = if activeForm then activeForm.PrimaryColor else GameConfig.Stats.Ataque.Color
 	local hitPos = if isGroundSlam
-		then (hrp.Position + lookUnit * 2.2 - Vector3.new(0, 2.2, 0))
-		else (hrp.Position + aimDir * combatCfg.MeleeForwardImpactOffset + Vector3.new(0, 0.4, 0))
+		then (strikeOrigin + lookUnit * 2.2 - Vector3.new(0, 2.2, 0))
+		else (strikeOrigin + aimDir * combatCfg.MeleeForwardImpactOffset + Vector3.new(0, 0.4, 0))
 
 	local rawPunchBaseDmg = GameConfig.Scaling.BasePunchDamage + stats:GetStat(player, "Ataque", 1) * GameConfig.Scaling.DamagePerAttack
 	local hitProp, propHitPos = _services.DestructionService:TriggerMeleeStrike(
-		hrp.Position,
+		strikeOrigin,
 		aimDir,
 		hitPos,
 		powerScale,
@@ -141,7 +143,8 @@ function CombatService:_handleAttack(player: Player, hrp: BasePart, payload: any
 		isGroundSlam,
 		impactColor,
 		player,
-		rawPunchBaseDmg * comboMult
+		rawPunchBaseDmg * comboMult,
+		ActionHelpers.ShouldSkipLocalCrater(player, payload)
 	)
 	if propHitPos then
 		hitPos = propHitPos
@@ -236,6 +239,7 @@ function CombatService:_onTrainAction(player: Player, action: string, payload: a
 
 	elseif action == "PushupStart" then
 		stats:ClearActionStates(player)
+		player:SetAttribute("Volando", false)
 		player:SetAttribute("PushupActivo", true)
 		stats:ApplyCharacterScaling(player)
 		_actionBroadcastEvent:FireAllClients(player, "PushupStart", {})
@@ -256,23 +260,7 @@ function CombatService:_onTrainAction(player: Player, action: string, payload: a
 		Network.FireNearby(_actionBroadcastEvent, hrp.Position, GameConfig.Multiplayer.VfxNearRange, player, player, "PushupPulse", {})
 
 	elseif action == "KiChargeStart" then
-		stats:ClearActionStates(player)
-		player:SetAttribute("KiChargeActivo", true)
-		_chargeCraterDone[player] = false
-		stats:ApplyCharacterScaling(player)
-		local powerScale = stats:GetPowerScale(player)
-		_actionBroadcastEvent:FireAllClients(player, "KiChargeStart", {
-			formId = activeFormId,
-			powerScale = powerScale,
-		})
-		if powerScale >= GameConfig.Destruction.KiChargeCrackPowerThreshold then
-			_chargeCraterDone[player] = true
-			local auraColor = if activeForm then activeForm.PrimaryColor else GameConfig.Colors.KiCyan
-			_services.DestructionService:TriggerBlast(hrp.Position, 4.8 * powerScale, 0.8 * powerScale, auraColor, Vector3.new(0, 1, 0), false, nil, player)
-		end
-		if stats:CheckCooldown(player, "AuraStartBurst", GameConfig.AuraPressure.StartBurstCooldown) then
-			_services.EnemyService:ApplyAuraPressure(player, hrp.Position, true)
-		end
+		ActionHelpers.HandleKiChargeStart(_services, _actionBroadcastEvent, _chargeCraterDone, player, hrp, payload)
 
 	elseif action == "KiChargeStop" then
 		player:SetAttribute("KiChargeActivo", false)
@@ -281,39 +269,19 @@ function CombatService:_onTrainAction(player: Player, action: string, payload: a
 		_actionBroadcastEvent:FireAllClients(player, "KiChargeStop", {})
 
 	elseif action == "KiChargeTick" then
-		if player:GetAttribute("KiChargeActivo") ~= true then
-			return
-		end
-		if not stats:CheckCooldown(player, "KiChargeTick", GameConfig.Cooldowns.KiChargeTick) then
-			return
-		end
-		local kiMax = stats:GetStat(player, "KiMax", GameConfig.Scaling.BaseMaxKi)
-		local kiGain = math.max(GameConfig.Costs.KiGainPerChargeTick, kiMax * GameConfig.Costs.KiGainChargePct)
-		stats:AddKi(player, kiGain)
-		stats:GrantStat(player, "Ki", 1, nil)
+		ActionHelpers.HandleKiChargeTick(_services, _chargeCraterDone, player, hrp, payload)
 
-		local powerScale = stats:GetPowerScale(player)
-		local cfg = GameConfig.Destruction
-		local auraColor = if activeForm then activeForm.PrimaryColor else GameConfig.Colors.KiCyan
-		local swayRadius = if activeForm
-			then (activeForm.AuraWindRadius + cfg.KiChargeFormRadiusBonus) * (0.78 + powerScale * 0.34)
-			else (cfg.KiChargeSwayRadius + (powerScale - 1) * cfg.KiChargePowerRadiusGain)
-		local swayIntensity = if activeForm
-			then (activeForm.AuraWindIntensity + 0.45) * (0.76 + powerScale * 0.28)
-			else (cfg.KiChargeSwayIntensity * (0.85 + powerScale * 0.35))
-		_services.DestructionService:TriggerWindPulse(hrp.Position, swayRadius, swayIntensity, powerScale >= 1.12 or activeForm ~= nil, auraColor, true)
-		_services.EnemyService:ApplyAuraPressure(player, hrp.Position, true)
+	elseif action == "FlyStart" then
+		ActionHelpers.HandleFlyToggle(_services, _actionBroadcastEvent, player, true)
 
-		if not _chargeCraterDone[player] and powerScale >= cfg.KiChargeCrackPowerThreshold then
-			_chargeCraterDone[player] = true
-			_services.DestructionService:TriggerBlast(hrp.Position, 4.8 * powerScale, 0.8 * powerScale, auraColor, Vector3.new(0, 1, 0), false, nil, player, 18)
-		end
+	elseif action == "FlyStop" then
+		ActionHelpers.HandleFlyToggle(_services, _actionBroadcastEvent, player, false)
 
 	elseif action == "KiBlast" then
 		KiCombat.HandleKiBlast(_services, _actionBroadcastEvent, player, hrp, payload)
 
 	elseif action == "ToggleSuper" then
-		KiCombat.HandleToggleForm(_services, _actionBroadcastEvent, player, hrp)
+		KiCombat.HandleToggleForm(_services, _actionBroadcastEvent, player, hrp, payload)
 
 	elseif action == "SelectForm" then
 		KiCombat.HandleSelectForm(_services, _actionBroadcastEvent, player, hrp, payload)
@@ -352,7 +320,7 @@ function CombatService:Start()
 	_janitor:Add(task.spawn(function()
 		while true do
 			task.wait(0.20)
-			AbilityCombat.StepCharging(_services)
+			AbilityCombat.StepCharging(_services, _actionBroadcastEvent)
 		end
 	end))
 end

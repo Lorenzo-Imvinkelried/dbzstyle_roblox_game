@@ -11,6 +11,7 @@ local FormsData = require(Shared:WaitForChild("Config"):WaitForChild("FormsData"
 local MathUtils = require(Shared:WaitForChild("Utils"):WaitForChild("MathUtils"))
 local Types = require(Shared:WaitForChild("Utils"):WaitForChild("Types"))
 local Network = require(ReplicatedStorage:WaitForChild("Remotes"):WaitForChild("Network"))
+local ActionHelpers = require(script.Parent:WaitForChild("ActionHelpers"))
 
 local KiCombat = {}
 
@@ -90,17 +91,15 @@ function KiCombat.HandleKiBlast(
 
 	local hitDummy: Model? = nil
 	local hitEnemyDirect: Model? = nil
-	local hitMountain: Model? = nil
+	local hitMountain = false
 	if rayResult and rayResult.Instance then
 		local model = rayResult.Instance:FindFirstAncestorOfClass("Model")
-		if model then
-			if model:GetAttribute("IsTrainingDummy") then
-				hitDummy = model
-			elseif enemies:IsEnemyModel(model) then
-				hitEnemyDirect = model
-			elseif destruction:IsMountainModel(model) then
-				hitMountain = model
-			end
+		if model and model:GetAttribute("IsTrainingDummy") then
+			hitDummy = model
+		elseif model and enemies:IsEnemyModel(model) then
+			hitEnemyDirect = model
+		elseif destruction:IsMountainInstance(rayResult.Instance) then
+			hitMountain = true
 		end
 	end
 
@@ -146,7 +145,6 @@ function KiCombat.HandleKiBlast(
 	local didHitSurface = rayResult ~= nil or hitDummy ~= nil or #hitEnemies > 0
 	local targetDummy = hitDummy
 	local targetEnemies = hitEnemies
-	local targetMountain = hitMountain
 	local formRadiusMult = if activeForm then 1.25 else 1.0
 	local craterRadius = GameConfig.Destruction.KiBlastCraterRadius * (0.75 + powerScale * 0.45) * formRadiusMult
 	local blastPower = GameConfig.Destruction.KiBlastPower * powerScale * (if activeForm then 1.35 else 1.0)
@@ -162,7 +160,7 @@ function KiCombat.HandleKiBlast(
 			end
 		end
 		if didHitSurface then
-			destruction:TriggerBlast(impactPos, craterRadius, blastPower, blastColor, impactNormal, false, targetMountain, player, rawKiBaseDmg)
+			destruction:TriggerBlast(impactPos, craterRadius, blastPower, blastColor, impactNormal, false, nil, player, rawKiBaseDmg)
 		end
 	end)
 
@@ -240,7 +238,8 @@ function KiCombat.HandleToggleForm(
 	services: Types.ServiceRegistry,
 	actionBroadcast: RemoteEvent,
 	player: Player,
-	hrp: BasePart
+	hrp: BasePart,
+	payload: any
 )
 	local stats = services.StatsService
 	if not stats:CheckCooldown(player, "Transform", GameConfig.Cooldowns.Transform) then
@@ -276,13 +275,15 @@ function KiCombat.HandleToggleForm(
 	stats:UpdatePowerAndRank(player)
 	stats:ApplyCharacterScaling(player)
 	local powerScale = stats:GetPowerScale(player)
+	local originPos = ActionHelpers.ResolveClientPos(hrp, payload, 18)
+	local skipUid = ActionHelpers.ShouldSkipLocalCrater(player, payload)
 	actionBroadcast:FireAllClients(player, "SuperOn", {
 		formId = form.Id,
 		powerScale = powerScale,
 	})
 
 	services.DestructionService:TriggerBlast(
-		hrp.Position,
+		originPos,
 		form.BlastRadius * (0.75 + powerScale * 0.35),
 		form.BlastPower * powerScale,
 		form.PrimaryColor,
@@ -290,14 +291,15 @@ function KiCombat.HandleToggleForm(
 		false,
 		nil,
 		player,
-		40 * form.BlastPower
+		40 * form.BlastPower,
+		skipUid
 	)
-	services.EnemyService:ApplyAuraPressure(player, hrp.Position, true)
+	services.EnemyService:ApplyAuraPressure(player, originPos, true)
 
 	stats:SendPopup(player, {
 		Text = string.format("¡%s! (%s TODO)", string.upper(form.ShortName), MathUtils.FormatMult(form.DamageMult)),
 		Color = form.PrimaryColor,
-		WorldPos = hrp.Position + Vector3.new(0, 3.0, 0),
+		WorldPos = originPos + Vector3.new(0, 3.0, 0),
 		Big = true,
 	})
 end

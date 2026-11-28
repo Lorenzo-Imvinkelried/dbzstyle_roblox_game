@@ -8,7 +8,9 @@ local TweenService = game:GetService("TweenService")
 local Debris = game:GetService("Debris")
 
 local LocalPlayer = Players.LocalPlayer
-local GameConfig = require(ReplicatedStorage:WaitForChild("Shared"):WaitForChild("Config"):WaitForChild("GameConfig"))
+local Shared = ReplicatedStorage:WaitForChild("Shared")
+local GameConfig = require(Shared:WaitForChild("Config"):WaitForChild("GameConfig"))
+local MathUtils = require(Shared:WaitForChild("Utils"):WaitForChild("MathUtils"))
 local VFXPrimitives = require(script.Parent:WaitForChild("VFXPrimitives"))
 
 local FeedbackVFX = {}
@@ -113,7 +115,7 @@ function FeedbackVFX.SpawnFloatingText(worldPos: Vector3, text: string, color: C
 	label.BackgroundColor3 = Color3.fromRGB(12, 15, 24)
 	label.BorderSizePixel = 0
 	label.Text = text
-	label.TextColor3 = color
+	label.TextColor3 = MathUtils.LiftTextColor(color, 0.70)
 	label.Font = Enum.Font.GothamBlack
 	label.TextSize = if isBig then 15 else 13
 	label.TextScaled = false

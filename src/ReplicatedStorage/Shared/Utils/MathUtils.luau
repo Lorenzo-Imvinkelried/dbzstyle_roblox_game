@@ -116,6 +116,34 @@ function MathUtils.ComputeDamageMitigation(defensa: number): number
 	return math.min(cfg.MaxMitigationPercent, math.floor((defensa / (defensa + cfg.MitigationHalfPoint)) * 100))
 end
 
+-- Mitigacion realista frente a la fuerza real del atacante: si el enemigo te supera ampliamente,
+-- tu defensa mitiga muy poco; si lo superas por amplio margen, tanqueas casi todo.
+function MathUtils.ComputeCombatMitigation(effectiveDef: number, incomingRawDamage: number): number
+	local def = math.max(0, effectiveDef)
+	local refDef = math.max(20, incomingRawDamage * 0.85)
+	local ratio = def / (def + refDef)
+	local baseMit = ratio * 0.82
+	if def >= refDef * 4 then
+		local dominance = math.clamp((def / refDef - 4) / 14, 0, 1)
+		return math.clamp(baseMit + dominance * 0.14, 0, 0.96)
+	end
+	return math.clamp(baseMit, 0, 0.82)
+end
+
+-- Aclara colores oscuros o rojos/azules muy saturados para que todo texto sobre fondos oscuros sea nitido
+function MathUtils.LiftTextColor(color: Color3, minLuma: number?): Color3
+	local target = minLuma or 0.72
+	local luma = 0.299 * color.R + 0.587 * color.G + 0.114 * color.B
+	-- Los rojos y azules puros (canal G muy bajo) se ven borrosos sobre fondos oscuros: levanta suavemente
+	local lowGreenPenalty = if color.G < 0.36 then (0.36 - color.G) * 0.72 else 0
+	local effectiveLuma = math.max(0, luma - lowGreenPenalty)
+	if effectiveLuma >= target then
+		return color
+	end
+	local boost = math.clamp((target - effectiveLuma) / math.max(1 - effectiveLuma, 0.12), 0.18, 0.72)
+	return color:Lerp(Color3.fromRGB(246, 250, 255), boost)
+end
+
 -- Curva logaritmica suave pensada para escalar de 10 a 1T+ de Poder sin romper FPS ni fisica
 function MathUtils.ComputePowerScale(powerLevel: number): number
 	local cfg = GameConfig.PowerScaling

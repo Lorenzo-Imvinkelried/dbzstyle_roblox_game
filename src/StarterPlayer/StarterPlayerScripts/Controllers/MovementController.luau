@@ -12,10 +12,14 @@ local GameConfig = require(Shared:WaitForChild("Config"):WaitForChild("GameConfi
 local FormsData = require(Shared:WaitForChild("Config"):WaitForChild("FormsData"))
 local MathUtils = require(Shared:WaitForChild("Utils"):WaitForChild("MathUtils"))
 local Types = require(Shared:WaitForChild("Utils"):WaitForChild("Types"))
+local Network = require(ReplicatedStorage:WaitForChild("Remotes"):WaitForChild("Network"))
+
+local FlightController = require(script.Parent:WaitForChild("Movement"):WaitForChild("FlightController"))
 
 local MovementController = {}
 
 local _controllers: Types.ControllerRegistry
+local _trainActionEvent: RemoteEvent
 
 function MovementController:ExecuteDash(character: Model, hrp: BasePart, humanoid: Humanoid, cursorDir: Vector3?)
 	local moveCfg = GameConfig.Movement
@@ -46,10 +50,15 @@ function MovementController:ExecuteDash(character: Model, hrp: BasePart, humanoi
 	local lv = Instance.new("LinearVelocity")
 	lv.Name = "ZanzokenVelocity"
 	lv.Attachment0 = rootAtt
-	lv.VelocityConstraintMode = Enum.VelocityConstraintMode.Plane
-	lv.PrimaryTangentAxis = Vector3.new(1, 0, 0)
-	lv.SecondaryTangentAxis = Vector3.new(0, 0, 1)
-	lv.PlaneVelocity = Vector2.new(dashDir.X * dashSpeed, dashDir.Z * dashSpeed)
+	if FlightController.IsFlying() then
+		lv.VelocityConstraintMode = Enum.VelocityConstraintMode.Vector
+		lv.VectorVelocity = Vector3.new(dashDir.X * dashSpeed, 0, dashDir.Z * dashSpeed)
+	else
+		lv.VelocityConstraintMode = Enum.VelocityConstraintMode.Plane
+		lv.PrimaryTangentAxis = Vector3.new(1, 0, 0)
+		lv.SecondaryTangentAxis = Vector3.new(0, 0, 1)
+		lv.PlaneVelocity = Vector2.new(dashDir.X * dashSpeed, dashDir.Z * dashSpeed)
+	end
 	lv.MaxForce = moveCfg.DashMaxForce
 	lv.Parent = hrp
 
@@ -75,12 +84,29 @@ function MovementController:ExecuteDash(character: Model, hrp: BasePart, humanoi
 	_controllers.VFXController:AddCameraShake(GameConfig.CameraShake.Dash)
 end
 
+function MovementController:OnSpacePressed()
+	FlightController.OnSpacePressed(_controllers, _trainActionEvent)
+end
+
+function MovementController:ToggleFlight()
+	FlightController.Toggle(_controllers, _trainActionEvent)
+end
+
+function MovementController:StopFlight(silent: boolean?)
+	FlightController.Stop(_controllers, _trainActionEvent, silent)
+end
+
+function MovementController:IsFlying(): boolean
+	return FlightController.IsFlying()
+end
+
 function MovementController:Init(controllers: Types.ControllerRegistry)
 	_controllers = controllers
+	_trainActionEvent = Network.GetEvent(GameConfig.Remotes.TrainAction)
 end
 
 function MovementController:Start()
-	-- Futuro punto de arranque para estados de movilidad continuos (ej. Vuelo libre)
+	-- Vuelo libre gestionado por doble Espacio en FlightController
 end
 
 return MovementController

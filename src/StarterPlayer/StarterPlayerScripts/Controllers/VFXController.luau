@@ -23,6 +23,7 @@ local RemoteStateSync = require(VfxFolder:WaitForChild("RemoteStateSync"))
 local VFXController = {}
 
 local _janitor = Janitor.new()
+local _soundController: any = nil
 
 function VFXController:AddCameraShake(intensity: number)
 	FeedbackVFX.AddCameraShake(intensity)
@@ -76,6 +77,14 @@ function VFXController:SpawnVitalityPulse(character: Model)
 	MovementVFX.SpawnVitalityPulse(character)
 end
 
+function VFXController:SpawnFlightBurst(character: Model, color: Color3)
+	MovementVFX.SpawnFlightBurst(character, color)
+end
+
+function VFXController:SetFlightTrail(character: Model, active: boolean, color: Color3?)
+	MovementVFX.SetFlightTrail(character, active, color)
+end
+
 function VFXController:HandleWorldDestruction(payload: Types.WorldDestructionPayload)
 	DestructionVFX.HandleEvent(payload)
 end
@@ -102,15 +111,27 @@ function VFXController:SpawnKameBeam(
 	KamehamehaVFX.SpawnBeam(origin, endPos, beamRadius, blastRadius, chargeRatio, color, coreColor, powerScale, explodedTargets)
 end
 
-function VFXController:Init(_controllers: Types.ControllerRegistry)
-	-- Sin dependencias externas de arranque
+function VFXController:SpawnKameDetonation(
+	position: Vector3,
+	radius: number,
+	chargeRatio: number,
+	color: Color3,
+	coreColor: Color3,
+	powerScale: number?,
+	explodedTargets: { Vector3 }?
+)
+	KamehamehaVFX.SpawnDetonation(position, radius, chargeRatio, color, coreColor, powerScale, explodedTargets)
+end
+
+function VFXController:Init(controllers: Types.ControllerRegistry)
+	_soundController = controllers.SoundController
 end
 
 function VFXController:Start()
 	_janitor:Add(RunService.RenderStepped:Connect(function(dt)
 		FeedbackVFX.StepCameraShake(dt)
 	end))
-	RemoteStateSync.Start(_janitor, self)
+	RemoteStateSync.Start(_janitor, self, _soundController)
 end
 
 return VFXController

@@ -108,7 +108,7 @@ GameConfig.Combat = {
 	MeleeCloseRange = 5.5,
 	MeleeMinDot = 0.15,
 	MeleeForwardImpactOffset = 3.8,
-	GroundSlamPitchY = -0.42, -- solo rompe piso al pegar mirando/apuntando hacia abajo
+	GroundSlamPitchY = -0.58, -- solo rompe piso al pegar mirando/apuntando claramente hacia abajo
 	KiBlastMaxRange = 160,
 	KiBlastSpeed = 165,
 	KiBlastMinTravelTime = 0.08,
@@ -130,6 +130,23 @@ GameConfig.Movement = {
 	DashDuration = 0.21,
 	DashAfterimageCount = 3,
 	DashAfterimageInterval = 0.07,
+}
+
+GameConfig.Flight = {
+	DoubleTapWindow = 0.34,
+	BaseSpeed = 52,
+	SpeedPerAgility = 0.42,
+	MaxBaseSpeed = 128,
+	FormSpeedMult = 1.65,
+	MaxTotalSpeed = 195,
+	VerticalSpeedRatio = 0.78,
+	AccelRate = 12.0,
+	DecelRate = 9.5,
+	MaxForce = 180000,
+	OrientationResponsiveness = 18,
+	MaxForwardPitchDeg = 52,
+	MaxBankRollDeg = 26,
+	TakeoffBoostY = 18,
 }
 
 GameConfig.Costs = {
@@ -197,6 +214,7 @@ GameConfig.Arena = {
 	TreesFolderName = "Trees",
 	BouldersFolderName = "Boulders",
 	MountainsFolderName = "Mountains",
+	VoxelFolderName = "VoxelWorld",
 	VfxFolderName = "DBZ_VFX",
 	GravityPadName = "GravityZonePad",
 	GravityZoneCenter = Vector3.new(-36, 0.6, -10),
@@ -240,6 +258,29 @@ GameConfig.Destruction = {
 	MeleeOneShotScaleThreshold = 1.45,
 	DetransformRadiusRatio = 0.34,
 	DetransformPowerRatio = 0.35,
+}
+
+-- Motor de Destruccion Lazy Voxel (subdivision dinamica Octree hasta cubos 4x4x4)
+GameConfig.Voxel = {
+	TileSizeXZ = 64,
+	GroundDepth = 32,
+	PlayableHalfExtent = 768,      -- 1536x1536 (24x24 = 576 bloques base de 64x32x64)
+	MinGroundVoxel = 4,            -- resolucion minima de bloquesitos del suelo (4x4x4 studs)
+	MinMountainVoxel = 4,          -- resolucion minima en montanas (tuneles reales de Kamehameha)
+	MaxActiveSubParts = 2200,      -- presupuesto global maximo de sub-bloques activos simultaneos
+	MaxCarvedPartsPerBlast = 360,  -- tope de seguridad por impacto gigante
+	ChunkRegenTime = 34.0,         -- segundos antes de fusionar y regenerar el bloque de suelo
+	MountainRegenTime = 40.0,      -- segundos antes de regenerar bloques de montana
+	ScorchRimBlend = 0.42,         -- oscurecimiento de bordes recien excavados
+	MaxDebrisCubesPerBlast = 18,   -- cubos fisicos enviados al cliente por explosion
+	DojoProtectMin = Vector3.new(-56, -40, -60),
+	DojoProtectMax = Vector3.new(56, 20, 52),
+	GrassColor = Color3.fromRGB(84, 146, 70),
+	DirtColor = Color3.fromRGB(118, 84, 54),
+	StoneColor = Color3.fromRGB(86, 90, 98),
+	SandColor = Color3.fromRGB(186, 174, 132),
+	LakeCenter = Vector3.new(340, 0, 45),
+	LakeRadius = 74,
 }
 
 GameConfig.PowerScaling = {

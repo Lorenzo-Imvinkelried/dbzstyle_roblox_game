@@ -43,13 +43,15 @@ function FormCardBuilder.CreateCard(
 	UIPrimitives.AddCorner(bar, 3)
 
 	local title = Instance.new("TextLabel")
-	title.Size = UDim2.new(1, -124, 0, 19)
+	title.Size = UDim2.new(1, -124, 0, 20)
 	title.Position = UDim2.fromOffset(18, 5)
 	title.BackgroundTransparency = 1
 	title.Text = string.format("#%d  %s", form.Index, string.upper(form.Name))
-	title.TextColor3 = form.PrimaryColor
+	title.TextColor3 = MathUtils.LiftTextColor(form.PrimaryColor, 0.78)
+	title.TextStrokeTransparency = 0.35
+	title.TextStrokeColor3 = Color3.fromRGB(8, 10, 16)
 	title.Font = Enum.Font.GothamBlack
-	title.TextSize = 12
+	title.TextSize = 13
 	title.TextTruncate = Enum.TextTruncate.AtEnd
 	title.TextXAlignment = Enum.TextXAlignment.Left
 	title.Parent = card
@@ -139,7 +141,7 @@ function FormCardBuilder.RefreshCard(entry: FormCardVisual, poder: number, equip
 		entry.stroke.Thickness = 2.0
 		entry.frame.BackgroundColor3 = Color3.fromRGB(25, 33, 52)
 		entry.actionBtn.BackgroundColor3 = form.PrimaryColor
-		entry.actionBtn.TextColor3 = Color3.fromRGB(14, 18, 28)
+		entry.actionBtn.TextColor3 = UIPrimitives.ContrastTextColor(form.PrimaryColor)
 		entry.actionBtn.Text = "Activar (T)"
 		entry.actionBtn:SetAttribute("Mode", "Toggle")
 	else

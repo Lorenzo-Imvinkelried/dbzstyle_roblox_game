@@ -10,6 +10,7 @@ local AnimFolder = script.Parent:WaitForChild("Animations")
 local MeleeClips = require(AnimFolder:WaitForChild("MeleeClips"))
 local HeavyMeleeClips = require(AnimFolder:WaitForChild("HeavyMeleeClips"))
 local TrainingClips = require(AnimFolder:WaitForChild("TrainingClips"))
+local FlightClips = require(AnimFolder:WaitForChild("FlightClips"))
 local KiClips = require(AnimFolder:WaitForChild("KiClips"))
 local AbilityClips = require(AnimFolder:WaitForChild("AbilityClips"))
 
@@ -51,7 +52,7 @@ AnimationData.Tuning = {
 }
 
 local mergedClips: { [string]: Types.ClipDef } = {}
-for _, group in ipairs({ MeleeClips, HeavyMeleeClips, TrainingClips, KiClips, AbilityClips }) do
+for _, group in ipairs({ MeleeClips, HeavyMeleeClips, TrainingClips, FlightClips, KiClips, AbilityClips }) do
 	for clipName, clipDef in pairs(group) do
 		mergedClips[clipName] = clipDef
 	end

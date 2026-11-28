@@ -12,6 +12,7 @@ local GameConfig = require(Shared:WaitForChild("Config"):WaitForChild("GameConfi
 local FormsData = require(Shared:WaitForChild("Config"):WaitForChild("FormsData"))
 local MathUtils = require(Shared:WaitForChild("Utils"):WaitForChild("MathUtils"))
 local Types = require(Shared:WaitForChild("Utils"):WaitForChild("Types"))
+local ActionSoundHooks = require(script.Parent:WaitForChild("ActionSoundHooks"))
 
 local ActionDispatcher = {}
 
@@ -98,6 +99,7 @@ end
 
 function ActionDispatcher.HandleBroadcast(controllers: Types.ControllerRegistry, sender: Player?, action: string, data: any)
 	if handleNpcAction(controllers, action, data) then
+		ActionSoundHooks.OnNpcAction(controllers.SoundController, action, data)
 		return
 	end
 	if not sender or not sender.Character then
@@ -108,6 +110,7 @@ function ActionDispatcher.HandleBroadcast(controllers: Types.ControllerRegistry,
 	local anim = controllers.AnimationController
 	local vfx = controllers.VFXController
 	local pScale: number = if data and typeof(data.powerScale) == "number" then data.powerScale else 1.0
+	ActionSoundHooks.OnPlayerBroadcast(controllers.SoundController, char, isLocal, action, data, pScale)
 
 	if action == "Attack" then
 		local combo = (data and data.combo) or 1
@@ -184,6 +187,9 @@ function ActionDispatcher.HandleBroadcast(controllers: Types.ControllerRegistry,
 		local formId = data and data.formId
 		local hrp = char:FindFirstChild("HumanoidRootPart") :: BasePart?
 		vfx:SetSuperAura(char, true, formId, pScale)
+		if isLocal and controllers.MovementController:IsFlying() then
+			vfx:SetFlightTrail(char, true, resolveFormColor(formId, GameConfig.Colors.KiCyan))
+		end
 		if isLocal or isNearCamera(if hrp then hrp.Position else nil, GameConfig.Multiplayer.VfxFarRange) then
 			anim:Play(char, "Transform")
 			vfx:SpawnTransformBurst(char, formId, pScale)
@@ -207,6 +213,21 @@ function ActionDispatcher.HandleBroadcast(controllers: Types.ControllerRegistry,
 
 	elseif action == "SuperAuraSync" then
 		vfx:SetSuperAura(char, true, data and data.formId, pScale)
+
+	elseif action == "FlyStart" then
+		if not isLocal then
+			local col = resolveFormColor(data and data.formId, GameConfig.Colors.KiCyan)
+			vfx:SpawnFlightBurst(char, col)
+			vfx:SetFlightTrail(char, true, col)
+			anim:Play(char, "FlyHover", 1.0)
+		end
+
+	elseif action == "FlyStop" then
+		if not isLocal then
+			vfx:SetFlightTrail(char, false, nil)
+			anim:Stop(char, "FlyHover")
+			anim:Stop(char, "FlyForward")
+		end
 
 	elseif action == "KameChargeStart" then
 		if not isLocal and data then
@@ -244,6 +265,24 @@ function ActionDispatcher.HandleBroadcast(controllers: Types.ControllerRegistry,
 				data.explodedTargets
 			)
 		end
+
+	elseif action == "KameDetonate" then
+		vfx:StopKameCharge(char)
+		if data and typeof(data.position) == "Vector3" then
+			vfx:SpawnKameDetonation(
+				data.position,
+				data.radius or 14,
+				data.chargeRatio or 0.5,
+				data.color or GameConfig.Colors.KiCyan,
+				data.coreColor or Color3.new(1, 1, 1),
+				pScale,
+				data.explodedTargets
+			)
+			local hrp = LocalPlayer.Character and LocalPlayer.Character:FindFirstChild("HumanoidRootPart") :: BasePart?
+			if isLocal or (hrp and (hrp.Position - data.position).Magnitude <= 85) then
+				vfx:AddCameraShake(0.65 + (data.chargeRatio or 0.5) * 0.95)
+			end
+		end
 	end
 end
 
@@ -260,6 +299,7 @@ function ActionDispatcher.HandleStatPopup(controllers: Types.ControllerRegistry,
 		pos = hrp.Position + Vector3.new(0, 2.4, 0)
 	end
 	controllers.VFXController:SpawnFloatingText(pos, tostring(info.Text or "+1"), info.Color or Color3.new(1, 1, 1), info.Big == true)
+	ActionSoundHooks.OnStatPopup(controllers.SoundController, info)
 end
 
 function ActionDispatcher.HandleDummyHit(controllers: Types.ControllerRegistry, info: Types.DummyHitPayload)
@@ -271,6 +311,7 @@ function ActionDispatcher.HandleDummyHit(controllers: Types.ControllerRegistry, 
 		elseif info.Heavy then GameConfig.Colors.DamageHeavy
 		else GameConfig.Colors.DamageNormal
 	controllers.VFXController:SpawnFloatingText(info.Position + Vector3.new(0, 1.4, 0), "-" .. MathUtils.FormatNumber(info.Damage or 10), color, info.Heavy)
+	ActionSoundHooks.OnDummyHit(controllers.SoundController, info)
 	if not info.IsAura and info.AttackerUserId == LocalPlayer.UserId then
 		local shake = if info.Heavy then GameConfig.CameraShake.DummyHitHeavy else GameConfig.CameraShake.DummyHitLight
 		controllers.VFXController:AddCameraShake(shake)
@@ -279,6 +320,7 @@ end
 
 function ActionDispatcher.HandleWorldDestruction(controllers: Types.ControllerRegistry, payload: Types.WorldDestructionPayload)
 	controllers.VFXController:HandleWorldDestruction(payload)
+	ActionSoundHooks.OnWorldDestruction(controllers.SoundController, payload)
 end
 
 return ActionDispatcher

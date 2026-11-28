@@ -20,7 +20,7 @@ local function getRemotePowerScale(player: Player): number
 	return MathUtils.ComputePowerScale(val)
 end
 
-local function applyActiveVisuals(vfxController: any, player: Player, char: Model)
+local function applyActiveVisuals(vfxController: any, soundController: any, player: Player, char: Model)
 	if not char.Parent then
 		return
 	end
@@ -35,6 +35,9 @@ local function applyActiveVisuals(vfxController: any, player: Player, char: Mode
 	local formId = player:GetAttribute("FormaActiva")
 	if typeof(formId) == "string" and formId ~= "" then
 		vfxController:SetSuperAura(char, true, formId, pScale)
+		if soundController then
+			soundController:SetLoop(char, "SuperAura", "SuperAuraLoop", 0.65, 1.0)
+		end
 	end
 	if player:GetAttribute("GuardActivo") == true then
 		vfxController:SetGuardShield(char, true)
@@ -46,21 +49,30 @@ local function applyActiveVisuals(vfxController: any, player: Player, char: Mode
 			if typeof(formId) == "string" and formId ~= "" then formId else nil,
 			pScale
 		)
+		if soundController then
+			soundController:SetLoop(char, "KiCharge", "KiChargeLoop", 0.75, 1.0)
+		end
+	end
+	if player:GetAttribute("Volando") == true then
+		vfxController:SetFlightTrail(char, true, nil)
+		if soundController then
+			soundController:SetLoop(char, "FlyLoop", "FlyLoop", 0.35, 0.9)
+		end
 	end
 end
 
-function RemoteStateSync.Start(janitor: Janitor.JanitorObject, vfxController: any)
+function RemoteStateSync.Start(janitor: Janitor.JanitorObject, vfxController: any, soundController: any?)
 	local function watchRemotePlayer(player: Player)
 		if player == LocalPlayer then
 			return
 		end
 		if player.Character then
-			task.spawn(applyActiveVisuals, vfxController, player, player.Character)
+			task.spawn(applyActiveVisuals, vfxController, soundController, player, player.Character)
 		end
 		janitor:Add(player.CharacterAdded:Connect(function(char)
 			task.delay(0.2, function()
 				if player.Parent and char.Parent then
-					applyActiveVisuals(vfxController, player, char)
+					applyActiveVisuals(vfxController, soundController, player, char)
 				end
 			end)
 		end))

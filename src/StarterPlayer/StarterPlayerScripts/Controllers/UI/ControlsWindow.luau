@@ -17,8 +17,8 @@ export type ControlsWindowObject = typeof(setmetatable({} :: {
 function ControlsWindow.new(parent: ScreenGui, onClose: () -> ()): ControlsWindowObject
 	local win = Instance.new("Frame")
 	win.Name = "ControlsWindow"
-	win.Size = UDim2.fromOffset(346, 348)
-	win.Position = UDim2.fromOffset(170, 186)
+	win.Size = UDim2.fromOffset(358, 408)
+	win.Position = UDim2.fromOffset(170, 166)
 	win.BackgroundColor3 = Color3.fromRGB(13, 17, 27)
 	win.BackgroundTransparency = 0.08
 	win.BorderSizePixel = 0
@@ -55,8 +55,10 @@ function ControlsWindow.new(parent: ScreenGui, onClose: () -> ()): ControlsWindo
 	local entries = {
 		{ key = "Click / F", desc = "Combo 4 golpes hacia cursor (rompe árboles/rocas)", col = GameConfig.Stats.Ataque.Color },
 		{ key = "1 - 5", desc = "Seleccionar Habilidad equipada (mant. Click Izq.)", col = Color3.fromRGB(58, 198, 255) },
+		{ key = "V", desc = "Alternar cámara Lock / Cursor Libre en Kamehameha", col = Color3.fromRGB(110, 245, 195) },
 		{ key = "Q (Mant.)", desc = "Guardia Férrea con escudo (+DEF / bloquea daño)", col = GameConfig.Stats.Defensa.Color },
 		{ key = "E", desc = "Dash Zanzoken con clones (+AGI / Velocidad)", col = GameConfig.Stats.Agilidad.Color },
+		{ key = "2x Esp.", desc = "Volar libre 3D (Espacio sube / Ctrl baja)", col = Color3.fromRGB(130, 228, 255) },
 		{ key = "R (Mant.)", desc = "Flexiones de Gravedad (+VIT / HP Máx)", col = GameConfig.Stats.Vitalidad.Color },
 		{ key = "C (Mant.)", desc = "Cargar Ki (+KI • aura y viento escalan con Poder)", col = GameConfig.Colors.KiCyan },
 		{ key = "X", desc = "Onda de Ki hacia el cursor (cráter y destrucción)", col = GameConfig.Stats.Ki.Color },
