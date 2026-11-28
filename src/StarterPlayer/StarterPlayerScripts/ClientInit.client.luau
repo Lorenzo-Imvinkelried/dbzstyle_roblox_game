@@ -8,6 +8,7 @@ local Types = require(ReplicatedStorage:WaitForChild("Shared"):WaitForChild("Uti
 local ControllersFolder = script.Parent:WaitForChild("Controllers")
 
 local AnimationController = require(ControllersFolder:WaitForChild("AnimationController"))
+local SoundController = require(ControllersFolder:WaitForChild("SoundController"))
 local VFXController = require(ControllersFolder:WaitForChild("VFXController"))
 local MovementController = require(ControllersFolder:WaitForChild("MovementController"))
 local UIController = require(ControllersFolder:WaitForChild("UIController"))
@@ -15,6 +16,7 @@ local InputController = require(ControllersFolder:WaitForChild("InputController"
 
 local registry: Types.ControllerRegistry = {
 	AnimationController = AnimationController,
+	SoundController = SoundController,
 	VFXController = VFXController,
 	MovementController = MovementController,
 	UIController = UIController,
@@ -23,6 +25,7 @@ local registry: Types.ControllerRegistry = {
 
 local bootOrder = {
 	AnimationController,
+	SoundController,
 	VFXController,
 	MovementController,
 	UIController,

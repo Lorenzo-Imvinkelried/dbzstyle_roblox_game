@@ -42,10 +42,14 @@ local _hotbar: AbilityHotbar.AbilityHotbarObject
 local _openMenu: MenuDock.MenuId? = nil
 
 function UIController:_setOpenMenu(menuId: MenuDock.MenuId?)
+	local prev = _openMenu
 	if _openMenu == menuId then
 		_openMenu = nil
 	else
 		_openMenu = menuId
+	end
+	if prev ~= _openMenu and _controllers and _controllers.SoundController then
+		_controllers.SoundController:PlayUI("UiClick", if _openMenu then 1.08 else 0.90)
 	end
 	_menuDock:SetActive(_openMenu)
 	_statsPanel:SetVisible(_openMenu == "Stats")
@@ -96,6 +100,7 @@ function UIController:Init(controllers: Types.ControllerRegistry)
 	_formsWindow = FormsWindow.new(
 		screenGui,
 		function(formId: string)
+			_controllers.SoundController:PlayUI("UiClick", 1.14)
 			_controllers.InputController:SelectForm(formId)
 		end,
 		function()
@@ -106,9 +111,11 @@ function UIController:Init(controllers: Types.ControllerRegistry)
 	_abilitiesWindow = AbilitiesWindow.new(
 		screenGui,
 		function(abilityId: string)
+			_controllers.SoundController:PlayUI("UiClick", 1.14)
 			_controllers.InputController:EquipAbility(abilityId)
 		end,
 		function(abilityId: string)
+			_controllers.SoundController:PlayUI("UiClick", 0.88)
 			_controllers.InputController:UnequipAbility(abilityId)
 		end,
 		closeAll

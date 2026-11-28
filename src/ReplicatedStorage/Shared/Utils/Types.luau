@@ -128,6 +128,12 @@ export type MountainCollapseItem = {
 	Color: Color3,
 }
 
+export type VoxelDebrisItem = {
+	Pos: Vector3,
+	Color: Color3,
+	Size: number,
+}
+
 export type WorldDestructionPayload = {
 	Kind: "Crater" | "TreeSway" | "TreeBreak" | "BoulderShatter" | "PropRegrow" | "BlastBatch" | "WindBatch",
 	Position: Vector3?,
@@ -146,7 +152,9 @@ export type WorldDestructionPayload = {
 	SwayTrees: { SwayItem }?,
 	CrackedMountains: { Vector3 }?,
 	CollapsedMountains: { MountainCollapseItem }?,
+	CarvedCubes: { VoxelDebrisItem }?,
 	SkipCrater: boolean?,
+	SkipCraterForUserId: number?,
 }
 
 export type JointPose = {
@@ -197,6 +205,7 @@ export type ServiceRegistry = {
 
 export type ControllerRegistry = {
 	AnimationController: any,
+	SoundController: any,
 	VFXController: any,
 	MovementController: any,
 	UIController: any,
