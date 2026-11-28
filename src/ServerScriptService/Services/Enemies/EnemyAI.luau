@@ -45,6 +45,8 @@ export type EnemyRecord = {
 	TelegraphEndTime: number,
 	ComboIdx: number,
 	HitSerial: number,
+	LastHitDir: Vector3,
+	LastHitHeavy: boolean,
 }
 
 local function isInSafeZone(pos: Vector3): boolean
@@ -140,8 +142,22 @@ function EnemyAI.StepRecord(
 		hum.WalkSpeed = spec.WalkSpeed
 		local toTarget = tRoot.Position - hrp.Position
 		local flatDist = Vector3.new(toTarget.X, 0, toTarget.Z).Magnitude
+		local vertDist = math.abs(toTarget.Y)
+		local dist3D = toTarget.Magnitude
+		local maxMeleeVert = 4.5 + spec.Scale * 2.2
 
-		if spec.IsBoss and flatDist <= aiCfg.BossShockwaveRadius * 0.85 and now >= rec.NextShockwaveTime then
+		if vertDist > 92 then
+			rec.TargetPlayer = nil
+			setStateVisual(rec, "Return")
+			return
+		end
+
+		if
+			spec.IsBoss
+			and flatDist <= aiCfg.BossShockwaveRadius * 0.85
+			and vertDist <= aiCfg.BossShockwaveRadius * 0.68
+			and now >= rec.NextShockwaveTime
+		then
 			setStateVisual(rec, "Telegraph")
 			rec.TelegraphEndTime = now + aiCfg.BossShockwaveTelegraph
 			hum:MoveTo(hrp.Position)
@@ -153,7 +169,7 @@ function EnemyAI.StepRecord(
 			return
 		end
 
-		if flatDist <= spec.AttackRange then
+		if flatDist <= spec.AttackRange and vertDist <= maxMeleeVert then
 			hum:MoveTo(hrp.Position)
 			if now >= rec.NextAttackTime then
 				rec.NextAttackTime = now + spec.AttackCooldown
@@ -174,8 +190,15 @@ function EnemyAI.StepRecord(
 				end
 			end
 		else
-			hum:MoveTo(tRoot.Position)
-			if spec.CanKiBlast and flatDist >= aiCfg.EnemyKiBlastMinRange and flatDist <= aiCfg.EnemyKiBlastMaxRange and now >= rec.NextKiTime then
+			if flatDist > 3.5 then
+				hum:MoveTo(Vector3.new(tRoot.Position.X, hrp.Position.Y, tRoot.Position.Z))
+			else
+				hum:MoveTo(hrp.Position)
+			end
+			local canShootKi = spec.CanKiBlast
+				and dist3D <= aiCfg.EnemyKiBlastMaxRange
+				and (dist3D >= aiCfg.EnemyKiBlastMinRange or vertDist > maxMeleeVert)
+			if canShootKi and now >= rec.NextKiTime then
 				rec.NextKiTime = now + spec.KiBlastCooldown
 				local flatDir = MathUtils.SafeFlatUnit(toTarget, Vector3.new(0, 0, -1))
 				hrp.CFrame = CFrame.lookAt(hrp.Position, hrp.Position + flatDir)

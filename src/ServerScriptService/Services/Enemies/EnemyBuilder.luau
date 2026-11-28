@@ -165,6 +165,9 @@ function EnemyBuilder.Create(spec: Types.EnemySpec, parentFolder: Instance): Bui
 		p.Massless = massless
 		p.TopSurface = Enum.SurfaceType.Smooth
 		p.BottomSurface = Enum.SurfaceType.Smooth
+		pcall(function()
+			p.CollisionGroup = "Characters"
+		end)
 		p.CFrame = spawnCF
 		p.Parent = model
 		if (trans or 0) < 0.9 then

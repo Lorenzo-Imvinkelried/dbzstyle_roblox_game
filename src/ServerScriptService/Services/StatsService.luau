@@ -14,6 +14,7 @@ local MathUtils = require(Shared:WaitForChild("Utils"):WaitForChild("MathUtils")
 local Types = require(Shared:WaitForChild("Utils"):WaitForChild("Types"))
 local Network = require(ReplicatedStorage:WaitForChild("Remotes"):WaitForChild("Network"))
 local StatsRuntime = require(script.Parent:WaitForChild("Stats"):WaitForChild("StatsRuntime"))
+local RagdollUtils = require(script.Parent:WaitForChild("Combat"):WaitForChild("RagdollUtils"))
 local AbilitiesData = require(Shared:WaitForChild("Config"):WaitForChild("AbilitiesData"))
 
 local StatsService = {}
@@ -21,6 +22,8 @@ local StatsService = {}
 type PlayerRuntime = {
 	Cooldowns: { [string]: number },
 	LastRank: string,
+	LastHitDir: Vector3,
+	LastHitHeavy: boolean,
 	LeaderPoder: IntValue,
 	LeaderRango: StringValue,
 	Janitor: Janitor.JanitorObject,
@@ -230,6 +233,14 @@ function StatsService:AddKi(player: Player, delta: number)
 	player:SetAttribute("KiActual", math.clamp(cur + delta, 0, maxKi))
 end
 
+function StatsService:RecordIncomingHit(player: Player, hitDir: Vector3, heavy: boolean)
+	local rt = _players[player]
+	if rt then
+		rt.LastHitDir = hitDir
+		rt.LastHitHeavy = heavy
+	end
+end
+
 function StatsService:_onPlayerAdded(player: Player)
 	local playerJanitor = Janitor.new()
 
@@ -246,6 +257,7 @@ function StatsService:_onPlayerAdded(player: Player)
 	player:SetAttribute("GuardActivo", false)
 	player:SetAttribute("KiChargeActivo", false)
 	player:SetAttribute("PushupActivo", false)
+	player:SetAttribute("Volando", false)
 	player:SetAttribute("EnZonaGravedad", false)
 	player:SetAttribute("AbilityCharging", "")
 	for slot = 1, AbilitiesData.MaxSlots do
@@ -270,6 +282,8 @@ function StatsService:_onPlayerAdded(player: Player)
 	_players[player] = {
 		Cooldowns = {},
 		LastRank = "",
+		LastHitDir = Vector3.new(0, 0, 1),
+		LastHitHeavy = false,
 		LeaderPoder = poderVal,
 		LeaderRango = rangoVal,
 		Janitor = playerJanitor,
@@ -277,21 +291,52 @@ function StatsService:_onPlayerAdded(player: Player)
 
 	self:UpdatePowerAndRank(player)
 
-	playerJanitor:Add(player.CharacterAdded:Connect(function()
+	local function resetFormOnDeath()
+		if not _players[player] then
+			return
+		end
+		local wasSuper = (player:GetAttribute("SuperActivo") == true)
+			or (typeof(player:GetAttribute("FormaActiva")) == "string" and player:GetAttribute("FormaActiva") ~= "")
 		self:ClearActionStates(player)
+		player:SetAttribute("Volando", false)
+		if wasSuper then
+			player:SetAttribute("SuperActivo", false)
+			player:SetAttribute("FormaActiva", "")
+			self:UpdatePowerAndRank(player)
+			_actionBroadcastEvent:FireAllClients(player, "SuperOff", {
+				formId = "",
+				powerScale = 1,
+			})
+		end
+	end
+
+	local function onCharacterSpawned(char: Model)
+		resetFormOnDeath()
+		RagdollUtils.TagCharacterCollision(char, playerJanitor)
+		local hum = char:WaitForChild("Humanoid", 5) :: Humanoid?
+		if hum and _players[player] then
+			RagdollUtils.PrepareHumanoid(hum)
+			playerJanitor:Add(hum.Died:Once(function()
+				resetFormOnDeath()
+				local rt = _players[player]
+				if rt and char.Parent then
+					RagdollUtils.Apply(char, rt.LastHitDir, rt.LastHitHeavy, false)
+				end
+			end), "CharDied")
+		end
 		task.wait(GameConfig.ServerLoop.RespawnSyncDelay)
 		if not _players[player] then
 			return
 		end
 		self:ApplyCharacterScaling(player)
-		local activeForm = self:GetActiveForm(player)
-		if activeForm then
-			_actionBroadcastEvent:FireAllClients(player, "SuperAuraSync", {
-				formId = activeForm.Id,
-				powerScale = self:GetPowerScale(player),
-			})
-		end
-	end))
+		local kiMax = self:GetStat(player, "KiMax", GameConfig.Scaling.BaseMaxKi)
+		player:SetAttribute("KiActual", kiMax)
+	end
+
+	playerJanitor:Add(player.CharacterAdded:Connect(onCharacterSpawned))
+	if player.Character then
+		task.spawn(onCharacterSpawned, player.Character)
+	end
 end
 
 function StatsService:_onPlayerRemoving(player: Player)

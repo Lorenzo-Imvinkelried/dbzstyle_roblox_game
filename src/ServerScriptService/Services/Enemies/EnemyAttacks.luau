@@ -46,28 +46,29 @@ function EnemyAttacks.DamagePlayer(
 
 	local stats = services.StatsService
 	local def = stats:GetEffectiveStat(player, "Defensa")
-	local mitPct = MathUtils.ComputeDamageMitigation(def)
-	local dmg = rawDamage * (1 - mitPct / 100)
+	local mitRatio = MathUtils.ComputeCombatMitigation(def, rawDamage)
+	local dmg = rawDamage * (1 - mitRatio)
 	local isGuarding = player:GetAttribute("GuardActivo") == true
 	if isGuarding then
 		dmg *= (1 - EnemiesData.AI.GuardBlockExtraReduction)
 	end
 
 	local finalDmg = math.max(1, math.floor(dmg + 0.5))
+	stats:RecordIncomingHit(player, knockDir, heavy)
 	hum:TakeDamage(finalDmg)
 
 	if isGuarding then
 		Network.FireNearby(actionBroadcast, hrp.Position, GameConfig.Multiplayer.VfxNearRange, player, player, "GuardPulse", {})
 		stats:GrantStat(player, "Defensa", EnemiesData.AI.GuardBlockDefGain, "(BLOQUEO!)")
 		stats:SendPopup(player, {
-			Text = string.format("BLOQUEADO (-%d)", finalDmg),
+			Text = string.format("BLOQUEADO (-%s)", MathUtils.FormatNumber(finalDmg)),
 			Color = GameConfig.Colors.GuardCyan,
 			WorldPos = hrp.Position + Vector3.new(0, 2.4, 0),
 			Big = false,
 		})
 	else
 		stats:SendPopup(player, {
-			Text = string.format("-%d HP", finalDmg),
+			Text = string.format("-%s HP", MathUtils.FormatNumber(finalDmg)),
 			Color = if heavy then Color3.fromRGB(255, 62, 62) else Color3.fromRGB(255, 110, 88),
 			WorldPos = hrp.Position + Vector3.new(0, 2.4, 0),
 			Big = heavy,
@@ -142,7 +143,7 @@ function EnemyAttacks.PerformBossShockwave(
 		local pRoot = EnemyAttacks.GetLivingPlayerRoot(player)
 		if pRoot then
 			local delta = pRoot.Position - center
-			if delta.Magnitude <= EnemiesData.AI.BossShockwaveRadius then
+			if delta.Magnitude <= EnemiesData.AI.BossShockwaveRadius and math.abs(delta.Y) <= EnemiesData.AI.BossShockwaveRadius * 0.72 then
 				EnemyAttacks.DamagePlayer(services, actionBroadcast, player, spec.Damage * 1.45, delta, true)
 			end
 		end

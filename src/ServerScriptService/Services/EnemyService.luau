@@ -18,6 +18,7 @@ local Network = require(ReplicatedStorage:WaitForChild("Remotes"):WaitForChild("
 local EnemiesFolder = script.Parent:WaitForChild("Enemies")
 local EnemyBuilder = require(EnemiesFolder:WaitForChild("EnemyBuilder"))
 local EnemyAI = require(EnemiesFolder:WaitForChild("EnemyAI"))
+local RagdollUtils = require(script.Parent:WaitForChild("Combat"):WaitForChild("RagdollUtils"))
 
 local EnemyService = {}
 
@@ -71,6 +72,8 @@ local function spawnEnemyFromSpec(spec: Types.EnemySpec): EnemyAI.EnemyRecord
 		TelegraphEndTime = 0,
 		ComboIdx = 0,
 		HitSerial = 0,
+		LastHitDir = Vector3.new(0, 0, -1),
+		LastHitHeavy = false,
 	}
 	_recordsByModel[built.Model] = rec
 	return rec
@@ -156,11 +159,8 @@ function EnemyService:_handleDeath(rec: EnemyAI.EnemyRecord, idxInList: number, 
 	table.clear(rec.Contributors)
 
 	local deadModel = rec.Model
-	task.delay(0.55, function()
-		if deadModel.Parent then
-			deadModel:Destroy()
-		end
-	end)
+	RagdollUtils.Apply(deadModel, rec.LastHitDir, rec.LastHitHeavy, spec.IsBoss)
+	RagdollUtils.ScheduleCorpseFade(deadModel, if spec.IsBoss then 6.5 else 5.0, 0.85)
 
 	task.delay(spec.RespawnTime, function()
 		if not _worldFolder.Parent then
@@ -246,6 +246,8 @@ function EnemyService:DamageEnemy(
 	end)
 
 	local flatDir = MathUtils.SafeFlatUnit(hitDir, Vector3.new(0, 0, -1))
+	rec.LastHitDir = flatDir
+	rec.LastHitHeavy = heavy
 	local knockMult = if rec.Spec.IsBoss then 0.35 else 1.0
 	local push = (if isAura then 12 elseif heavy then 22 else 10) * knockMult
 	rec.RootPart.AssemblyLinearVelocity = Vector3.new(flatDir.X * push, if heavy then 8 * knockMult else 3, flatDir.Z * push)
