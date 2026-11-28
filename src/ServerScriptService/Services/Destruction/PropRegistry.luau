@@ -2,6 +2,7 @@
 -- ServerScriptService/Services/Destruction/PropRegistry.luau
 -- Registro de objetos destructibles del mapa (Trees, Boulders, Mountains) y ciclo de regeneracion.
 
+local Players = game:GetService("Players")
 local ReplicatedStorage = game:GetService("ReplicatedStorage")
 
 local GameConfig = require(ReplicatedStorage:WaitForChild("Shared"):WaitForChild("Config"):WaitForChild("GameConfig"))
@@ -88,7 +89,7 @@ function PropRegistry.ScanWorkspace()
 	end
 	registerFolder(dest:FindFirstChild(cfg.TreesFolderName), "Tree")
 	registerFolder(dest:FindFirstChild(cfg.BouldersFolderName), "Boulder")
-	registerFolder(dest:FindFirstChild(cfg.MountainsFolderName), "Mountain")
+	-- Las Montanas ahora son gestionadas por VoxelWorld (subdivision Lazy Voxel 4x4x4)
 end
 
 function PropRegistry.GetAll(): { PropRecord }
@@ -103,6 +104,73 @@ function PropRegistry.GetByModel(model: Model?): PropRecord?
 	return if model then _byModel[model] else nil
 end
 
+local function computePartsBounds(parts: { BasePart }, fallbackPos: Vector3, fallbackSize: Vector3): (Vector3, Vector3)
+	local minX, minY, minZ = math.huge, math.huge, math.huge
+	local maxX, maxY, maxZ = -math.huge, -math.huge, -math.huge
+	local found = false
+	for _, part in ipairs(parts) do
+		if part.Parent then
+			found = true
+			local p = part.Position
+			local half = part.Size * 0.5
+			minX = math.min(minX, p.X - half.X)
+			minY = math.min(minY, p.Y - half.Y)
+			minZ = math.min(minZ, p.Z - half.Z)
+			maxX = math.max(maxX, p.X + half.X)
+			maxY = math.max(maxY, p.Y + half.Y)
+			maxZ = math.max(maxZ, p.Z + half.Z)
+		end
+	end
+	if not found then
+		local half = fallbackSize * 0.5
+		return fallbackPos - half, fallbackPos + half
+	end
+	return Vector3.new(minX, minY, minZ), Vector3.new(maxX, maxY, maxZ)
+end
+
+-- Eleva de forma segura a jugadores y enemigos que esten debajo o dentro de una montana/roca al regenerarse
+local function evacuateIntersectingEntities(record: PropRecord)
+	if record.Kind == "Tree" then
+		return
+	end
+	local minV, maxV = computePartsBounds(record.BreakableParts, record.Position, record.BoundsSize)
+	local padXZ = 3.2
+	local safeY = maxV.Y + 4.5
+
+	local function liftModelIfInside(model: Model?)
+		if not model or not model.Parent then
+			return
+		end
+		local hrp = model:FindFirstChild("HumanoidRootPart") :: BasePart?
+		local hum = model:FindFirstChildOfClass("Humanoid")
+		if not hrp or not hum or hum.Health <= 0 then
+			return
+		end
+		local pos = hrp.Position
+		if
+			pos.X >= (minV.X - padXZ) and pos.X <= (maxV.X + padXZ)
+			and pos.Z >= (minV.Z - padXZ) and pos.Z <= (maxV.Z + padXZ)
+			and pos.Y >= (minV.Y - 4.0) and pos.Y <= (maxV.Y + 3.5)
+		then
+			hrp.CFrame = CFrame.new(pos.X, safeY, pos.Z) * hrp.CFrame.Rotation
+			hrp.AssemblyLinearVelocity = Vector3.new(0, 10, 0)
+		end
+	end
+
+	for _, player in ipairs(Players:GetPlayers()) do
+		liftModelIfInside(player.Character)
+	end
+	local arena = workspace:FindFirstChild(GameConfig.Arena.FolderName)
+	local enemiesFolder = arena and arena:FindFirstChild(GameConfig.Arena.EnemiesFolderName)
+	if enemiesFolder then
+		for _, child in ipairs(enemiesFolder:GetChildren()) do
+			if child:IsA("Model") then
+				liftModelIfInside(child)
+			end
+		end
+	end
+end
+
 function PropRegistry.MarkBroken(record: PropRecord, regenDelay: number, onRegrown: (PropRecord) -> ())
 	record.Destroyed = true
 	record.HitsTaken = 0
@@ -113,7 +181,14 @@ function PropRegistry.MarkBroken(record: PropRecord, regenDelay: number, onRegro
 		if not record.Model.Parent then
 			return
 		end
+		evacuateIntersectingEntities(record)
 		setPartsBroken(record.BreakableParts, false)
+		-- Segunda pasada en el siguiente paso por si alguien entro justo en el frame de regeneracion
+		task.defer(function()
+			if record.Model.Parent and not record.Destroyed then
+				evacuateIntersectingEntities(record)
+			end
+		end)
 		record.Destroyed = false
 		record.HitsTaken = 0
 		record.CurrentHP = record.MaxHP

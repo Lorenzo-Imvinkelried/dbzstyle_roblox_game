@@ -1,8 +1,9 @@
 --!strict
 -- ServerScriptService/Services/DestructionService.luau
--- Fachada de destruccion ambiental en servidor: coordina PropRegistry + MountainIntegrity
--- y envia paquetes batched eficientes (BlastBatch / WindBatch) a los clientes.
+-- Fachada de destruccion ambiental en servidor: coordina VoxelWorld (suelo y montanas
+-- destructibles en bloques 4x4x4 con tuneles reales) + PropRegistry (arboles y rocas).
 
+local PhysicsService = game:GetService("PhysicsService")
 local ReplicatedStorage = game:GetService("ReplicatedStorage")
 
 local Shared = ReplicatedStorage:WaitForChild("Shared")
@@ -14,7 +15,7 @@ local Network = require(ReplicatedStorage:WaitForChild("Remotes"):WaitForChild("
 
 local DestFolder = script.Parent:WaitForChild("Destruction")
 local PropRegistry = require(DestFolder:WaitForChild("PropRegistry"))
-local MountainIntegrity = require(DestFolder:WaitForChild("MountainIntegrity"))
+local VoxelWorld = require(DestFolder:WaitForChild("VoxelWorld"))
 
 local DestructionService = {}
 
@@ -30,6 +31,46 @@ local function notifyRegrown(record: PropRegistry.PropRecord)
 	})
 end
 
+local function collectPropsInBlast(
+	position: Vector3,
+	clampedRadius: number,
+	power: number
+): ({ Model }, { Model }, { Types.SwayItem })
+	local cfg = GameConfig.Destruction
+	local outerMargin = cfg.TreeBendOuterMargin * math.clamp(power, 1.0, 3.8)
+	local swayOuterRadius = clampedRadius + outerMargin
+
+	local brokenTrees: { Model } = {}
+	local shatteredBoulders: { Model } = {}
+	local swayTrees: { Types.SwayItem } = {}
+
+	for _, record in ipairs(PropRegistry.GetAll()) do
+		if not record.Destroyed and record.Model.Parent then
+			local propCenter = record.Position + Vector3.new(0, record.BoundsSize.Y * 0.35, 0)
+			local delta3D = propCenter - position
+			local dist3D = delta3D.Magnitude
+			local vertDist = math.abs(delta3D.Y)
+			local breakRange = clampedRadius + math.max(record.BoundsSize.X, record.BoundsSize.Z) * 0.25
+			if dist3D <= breakRange then
+				PropRegistry.MarkBroken(record, cfg.PropRegenTime, notifyRegrown)
+				if record.Kind == "Tree" then
+					table.insert(brokenTrees, record.Model)
+				else
+					table.insert(shatteredBoulders, record.Model)
+				end
+			elseif record.Kind == "Tree" and dist3D <= swayOuterRadius and vertDist <= math.min(swayOuterRadius * 0.72, 42) then
+				local falloff = 1 - ((dist3D - clampedRadius) / math.max(outerMargin, 1))
+				table.insert(swayTrees, {
+					Model = record.Model,
+					Intensity = math.clamp(falloff * power, 0.3, 2.8),
+				})
+			end
+		end
+	end
+
+	return brokenTrees, shatteredBoulders, swayTrees
+end
+
 function DestructionService:TriggerBlast(
 	position: Vector3,
 	radius: number,
@@ -39,88 +80,83 @@ function DestructionService:TriggerBlast(
 	skipCrater: boolean?,
 	hitMountainModel: Model?,
 	attacker: Player?,
-	baseDamage: number?
+	_baseDamage: number?,
+	skipCraterForUserId: number?
 )
-	local cfg = GameConfig.Destruction
 	local clampedRadius = math.clamp(radius, 3.5, GameConfig.PowerScaling.MaxCraterRadius)
-	local outerMargin = cfg.TreeBendOuterMargin * math.clamp(power, 1.0, 3.8)
-	local swayOuterRadius = clampedRadius + outerMargin
+	local brokenTrees, shatteredBoulders, swayTrees = collectPropsInBlast(position, clampedRadius, power)
 
-	local brokenTrees: { Model } = {}
-	local shatteredBoulders: { Model } = {}
-	local swayTrees: { Types.SwayItem } = {}
-	local crackedMountains: { Vector3 } = {}
-	local collapsedMountains: { Types.MountainCollapseItem } = {}
-	local damagedMountains: { [PropRegistry.PropRecord]: boolean } = {}
+	-- Si el impacto es cerca del piso (no volando alto ni en pared), baja el centro al plano Y=0 para excavar bloques reales
+	local isWallHit = normal ~= nil and math.abs(normal.Y) < 0.75
+	local carveCenter = if (not isWallHit and position.Y >= -3 and position.Y <= 7.5)
+		then Vector3.new(position.X, math.min(position.Y, 0.4), position.Z)
+		else position
+	local voxelRadius = math.clamp(clampedRadius * 0.72, 4.2, 22.0)
+	local carvedCubes, carvedCount = VoxelWorld.CarveSphere(carveCenter, voxelRadius)
 
-	local structuralDmg = MountainIntegrity.ComputeDamage(_services, baseDamage or (22 * power), attacker)
+	-- Si se excavaron bloques 3D reales, omite el circulo plano 2D (en el Dojo protegido sigue usando crater 2D)
+	local suppressCrater = (skipCrater == true) or (carvedCount > 0)
+	local netRange = if carvedCount > 0 then GameConfig.Multiplayer.VfxFarRange else GameConfig.Multiplayer.VfxMidRange
 
-	local didHitRealMountain = false
-	if hitMountainModel then
-		local rec = PropRegistry.GetByModel(hitMountainModel)
-		if rec and rec.Kind == "Mountain" and not rec.Destroyed then
-			didHitRealMountain = true
-			damagedMountains[rec] = true
-			MountainIntegrity.ApplyDamage(_services, rec, position, structuralDmg, attacker, crackedMountains, collapsedMountains, notifyRegrown)
-		end
-	end
-
-	for _, record in ipairs(PropRegistry.GetAll()) do
-		if not record.Destroyed and record.Model.Parent then
-			if record.Kind == "Mountain" then
-				if not damagedMountains[record] then
-					local halfExtent = math.max(record.BoundsSize.X, record.BoundsSize.Z) * 0.5
-					local delta = record.Position - position
-					if Vector3.new(delta.X, 0, delta.Z).Magnitude <= (clampedRadius + halfExtent * 0.78) then
-						damagedMountains[record] = true
-						MountainIntegrity.ApplyDamage(_services, record, position, structuralDmg * 0.85, attacker, crackedMountains, collapsedMountains, notifyRegrown)
-					end
-				end
-			else
-				local delta = record.Position - position
-				local flatDist = Vector3.new(delta.X, 0, delta.Z).Magnitude
-				if flatDist <= clampedRadius then
-					PropRegistry.MarkBroken(record, cfg.PropRegenTime, notifyRegrown)
-					if record.Kind == "Tree" then
-						table.insert(brokenTrees, record.Model)
-					else
-						table.insert(shatteredBoulders, record.Model)
-					end
-				elseif record.Kind == "Tree" and flatDist <= swayOuterRadius then
-					local falloff = 1 - ((flatDist - clampedRadius) / math.max(outerMargin, 1))
-					table.insert(swayTrees, {
-						Model = record.Model,
-						Intensity = math.clamp(falloff * power, 0.3, 2.8),
-					})
-				end
-			end
-		end
-	end
-
-	local allowWallCrater = didHitRealMountain and (#collapsedMountains == 0)
-	local craterRadius = if allowWallCrater
-		then math.clamp(clampedRadius * math.clamp(0.45 + (structuralDmg / 4500), 0.45, 1.25), 3.0, clampedRadius)
-		else clampedRadius
-	local suppressCrater = (skipCrater == true) or (didHitRealMountain and #collapsedMountains > 0)
-
-	local netRange = if #collapsedMountains > 0
-		then GameConfig.Multiplayer.VfxFarRange
-		else GameConfig.Multiplayer.VfxMidRange
 	Network.FireNearby(_worldDestructionEvent, position, netRange, attacker, {
 		Kind = "BlastBatch",
 		Position = position,
-		Normal = if allowWallCrater then normal else Vector3.new(0, 1, 0),
-		AllowWallCrater = allowWallCrater,
+		Normal = if isWallHit then normal else Vector3.new(0, 1, 0),
+		AllowWallCrater = isWallHit and carvedCount == 0,
 		Origin = position,
-		Radius = craterRadius,
+		Radius = clampedRadius,
 		Power = power,
 		Color = color,
 		SkipCrater = suppressCrater,
+		SkipCraterForUserId = skipCraterForUserId,
 		BrokenTrees = brokenTrees,
 		ShatteredBoulders = shatteredBoulders,
 		SwayTrees = swayTrees,
-		CrackedMountains = crackedMountains,
-		CollapsedMountains = collapsedMountains,
+		CarvedCubes = carvedCubes,
+	})
+end
+
+function DestructionService:TriggerBeamCarve(
+	segA: Vector3,
+	segB: Vector3,
+	beamRadius: number,
+	blastRadius: number,
+	power: number,
+	color: Color3,
+	attacker: Player?
+)
+	local tunnelRad = math.clamp(beamRadius * 1.15, 4.2, 13.0)
+	local endRad = math.clamp(blastRadius * 0.68, 5.5, 22.0)
+
+	local cubesA, countA = VoxelWorld.CarveCapsule(segA, segB, tunnelRad)
+	local endCenter = if segB.Y >= -3 and segB.Y <= 7.5 then Vector3.new(segB.X, math.min(segB.Y, 0.4), segB.Z) else segB
+	local cubesB, countB = VoxelWorld.CarveSphere(endCenter, endRad)
+
+	local maxDebris = GameConfig.Voxel.MaxDebrisCubesPerBlast
+	for _, cube in ipairs(cubesB) do
+		if #cubesA >= maxDebris then
+			break
+		end
+		table.insert(cubesA, cube)
+	end
+
+	local totalCarved = countA + countB
+	local brokenTrees, shatteredBoulders, swayTrees = collectPropsInBlast(segB, math.clamp(blastRadius, 6, 34), power)
+
+	Network.FireNearby(_worldDestructionEvent, segB, GameConfig.Multiplayer.VfxFarRange, attacker, {
+		Kind = "BlastBatch",
+		Position = segB,
+		Normal = Vector3.new(0, 1, 0),
+		AllowWallCrater = false,
+		Origin = segB,
+		Radius = math.clamp(blastRadius, 6, GameConfig.PowerScaling.MaxCraterRadius),
+		Power = power,
+		Color = color,
+		SkipCrater = totalCarved > 0,
+		BrokenTrees = brokenTrees,
+		ShatteredBoulders = shatteredBoulders,
+		SwayTrees = swayTrees,
+		CarvedCubes = cubesA,
 	})
 end
 
@@ -133,7 +169,8 @@ function DestructionService:TriggerMeleeStrike(
 	isGroundSlam: boolean,
 	color: Color3,
 	attacker: Player?,
-	rawPunchDamage: number?
+	_rawPunchDamage: number?,
+	skipCraterForUserId: number?
 ): (boolean, Vector3?)
 	local cfg = GameConfig.Destruction
 	local lookUnit = MathUtils.SafeFlatUnit(aimDir3D, Vector3.new(0, 0, -1))
@@ -142,8 +179,8 @@ function DestructionService:TriggerMeleeStrike(
 	local brokenTrees: { Model } = {}
 	local shatteredBoulders: { Model } = {}
 	local swayTrees: { Types.SwayItem } = {}
-	local crackedMountains: { Vector3 } = {}
-	local collapsedMountains: { Types.MountainCollapseItem } = {}
+	local carvedCubes: { Types.VoxelDebrisItem } = {}
+	local carvedCount = 0
 	local struckPos: Vector3? = nil
 	local struckNormal: Vector3? = nil
 	local oneShot = isFinisher or isGroundSlam or powerScale >= cfg.MeleeOneShotScaleThreshold
@@ -158,24 +195,26 @@ function DestructionService:TriggerMeleeStrike(
 		end
 		params.FilterDescendantsInstances = exclude
 		local wallRay = workspace:Raycast(origin + Vector3.new(0, 0.5, 0), aimDir3D * reach, params)
-		if wallRay and wallRay.Instance then
-			local mRec = PropRegistry.GetByModel(wallRay.Instance:FindFirstAncestorOfClass("Model"))
-			if mRec and mRec.Kind == "Mountain" and not mRec.Destroyed then
-				hitMountainWall = true
-				struckPos = wallRay.Position
-				struckNormal = wallRay.Normal
-				local dmg = MountainIntegrity.ComputeDamage(_services, rawPunchDamage or 15, attacker)
-				MountainIntegrity.ApplyDamage(_services, mRec, wallRay.Position, dmg, attacker, crackedMountains, collapsedMountains, notifyRegrown)
-			end
+		if wallRay and wallRay.Instance and VoxelWorld.IsMountainInstance(wallRay.Instance) then
+			hitMountainWall = true
+			struckPos = wallRay.Position
+			struckNormal = wallRay.Normal
+			local biteRadius = math.clamp((if isFinisher then 5.2 else 4.0) * math.min(powerScale, 2.2), 4.0, 10.5)
+			carvedCubes, carvedCount = VoxelWorld.CarveSphere(wallRay.Position + aimDir3D * 1.4, biteRadius)
 		end
+	elseif origin.Y >= -3 and origin.Y <= 9.0 then
+		local slamCenter = Vector3.new(hitPos.X, 0.2, hitPos.Z)
+		local slamRadius = math.clamp(4.4 * math.min(powerScale, 2.4), 4.2, 11.5)
+		carvedCubes, carvedCount = VoxelWorld.CarveSphere(slamCenter, slamRadius)
 	end
 
 	for _, record in ipairs(PropRegistry.GetAll()) do
-		if record.Kind ~= "Mountain" and not record.Destroyed and record.Model.Parent then
+		if not record.Destroyed and record.Model.Parent then
 			local toProp = record.Position - origin
 			local flatVec = Vector3.new(toProp.X, 0, toProp.Z)
 			local dist = flatVec.Magnitude
-			if dist <= reach then
+			local maxVert = record.BoundsSize.Y * 0.65 + 6.5
+			if dist <= reach and math.abs(toProp.Y) <= maxVert then
 				local dot = if dist > 0.01 then flatVec.Unit:Dot(lookUnit) else 1
 				if dot > cfg.MeleeMinDot or dist <= cfg.MeleeCloseRange then
 					struckPos = struckPos or (record.Position + Vector3.new(0, 2.5, 0))
@@ -198,15 +237,12 @@ function DestructionService:TriggerMeleeStrike(
 		end
 	end
 
-	local allowWallCrater = hitMountainWall and (#collapsedMountains == 0)
-	local makeCrater = isGroundSlam or allowWallCrater
-	local hasAnyEffect = makeCrater or #brokenTrees > 0 or #shatteredBoulders > 0 or #swayTrees > 0 or #collapsedMountains > 0
+	local allowWallCrater = hitMountainWall and carvedCount == 0
+	local makeCrater = (isGroundSlam or allowWallCrater) and carvedCount == 0
+	local hasAnyEffect = makeCrater or carvedCount > 0 or #brokenTrees > 0 or #shatteredBoulders > 0 or #swayTrees > 0
 	if hasAnyEffect then
 		local baseRadius = if isGroundSlam then 5.6 else 3.8
-		local netRange = if #collapsedMountains > 0
-			then GameConfig.Multiplayer.VfxFarRange
-			else GameConfig.Multiplayer.VfxNearRange
-		Network.FireNearby(_worldDestructionEvent, struckPos or hitPos, netRange, attacker, {
+		Network.FireNearby(_worldDestructionEvent, struckPos or hitPos, GameConfig.Multiplayer.VfxNearRange, attacker, {
 			Kind = "BlastBatch",
 			Position = struckPos or hitPos,
 			Normal = if allowWallCrater then struckNormal else Vector3.new(0, 1, 0),
@@ -216,15 +252,15 @@ function DestructionService:TriggerMeleeStrike(
 			Power = (if isGroundSlam or isFinisher then 1.2 else 0.85) * powerScale,
 			Color = color,
 			SkipCrater = not makeCrater,
+			SkipCraterForUserId = if isGroundSlam and makeCrater then skipCraterForUserId else nil,
 			BrokenTrees = brokenTrees,
 			ShatteredBoulders = shatteredBoulders,
 			SwayTrees = swayTrees,
-			CrackedMountains = crackedMountains,
-			CollapsedMountains = collapsedMountains,
+			CarvedCubes = carvedCubes,
 		})
 	end
 
-	return struckPos ~= nil, struckPos
+	return struckPos ~= nil or carvedCount > 0, struckPos
 end
 
 function DestructionService:TriggerWindPulse(
@@ -236,15 +272,19 @@ function DestructionService:TriggerWindPulse(
 	sustained: boolean?
 )
 	local swayTrees: { Types.SwayItem } = {}
+	local maxVertWind = math.min(radius * 0.68, 40)
 	for _, record in ipairs(PropRegistry.GetAll()) do
 		if record.Kind == "Tree" and not record.Destroyed and record.Model.Parent then
-			local delta = record.Position - position
-			local flatDist = Vector3.new(delta.X, 0, delta.Z).Magnitude
-			if flatDist <= radius then
-				local falloff = math.clamp(1 - (flatDist / math.max(radius, 1)), 0.22, 1)
+			local treeCenter = record.Position + Vector3.new(0, record.BoundsSize.Y * 0.35, 0)
+			local delta3D = treeCenter - position
+			local dist3D = delta3D.Magnitude
+			local vertDist = math.abs(delta3D.Y)
+			if dist3D <= radius and vertDist <= maxVertWind then
+				local falloff = math.clamp(1 - (dist3D / math.max(radius, 1)), 0.20, 1)
+				local vertFalloff = math.clamp(1 - (vertDist / math.max(maxVertWind, 1)) * 0.65, 0.25, 1)
 				table.insert(swayTrees, {
 					Model = record.Model,
-					Intensity = math.clamp(intensity * falloff, 0.24, 2.8),
+					Intensity = math.clamp(intensity * falloff * vertFalloff, 0.22, 2.8),
 				})
 			end
 		end
@@ -265,19 +305,30 @@ function DestructionService:TriggerWindPulse(
 	end
 end
 
+function DestructionService:IsMountainInstance(inst: Instance?): boolean
+	return VoxelWorld.IsMountainInstance(inst)
+end
+
 function DestructionService:IsMountainModel(model: Model?): boolean
-	local rec = PropRegistry.GetByModel(model)
-	return rec ~= nil and rec.Kind == "Mountain"
+	return VoxelWorld.IsMountainInstance(model)
 end
 
 function DestructionService:Init(services: Types.ServiceRegistry)
 	_services = services
 	_worldDestructionEvent = Network.GetEvent(GameConfig.Remotes.WorldDestruction)
+	-- Los escombros VFX rebotan contra el terreno pero nunca empujan ni lanzan a jugadores/mobs
+	pcall(function()
+		PhysicsService:RegisterCollisionGroup("Characters")
+		PhysicsService:RegisterCollisionGroup("VfxDebris")
+		PhysicsService:CollisionGroupSetCollidable("VfxDebris", "Characters", false)
+		PhysicsService:CollisionGroupSetCollidable("VfxDebris", "VfxDebris", false)
+		PhysicsService:CollisionGroupSetCollidable("VfxDebris", "Default", true)
+	end)
 end
 
 function DestructionService:Start()
+	VoxelWorld.Init(_janitor)
 	PropRegistry.ScanWorkspace()
-	MountainIntegrity.StartRegenLoop(_janitor)
 end
 
 return DestructionService

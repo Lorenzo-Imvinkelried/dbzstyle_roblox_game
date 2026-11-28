@@ -1,6 +1,6 @@
 --!strict
 -- StarterPlayer/StarterPlayerScripts/Controllers/VFX/DestructionVFX.luau
--- Fachada / enrutador liviano de destruccion visual: delega en VFX/Destruction/*.
+-- Fachada / enrutador de destruccion visual: cubos fisicos voxel, arboles reactivos y rocas.
 
 local ReplicatedStorage = game:GetService("ReplicatedStorage")
 
@@ -9,9 +9,10 @@ local GameConfig = require(Shared:WaitForChild("Config"):WaitForChild("GameConfi
 local Types = require(Shared:WaitForChild("Utils"):WaitForChild("Types"))
 
 local DestFolder = script.Parent:WaitForChild("Destruction")
-local CraterVFX = require(DestFolder:WaitForChild("CraterVFX"))
+local DebrisPool = require(DestFolder:WaitForChild("DebrisPool"))
 local TreeVFX = require(DestFolder:WaitForChild("TreeVFX"))
 local RockMountainVFX = require(DestFolder:WaitForChild("RockMountainVFX"))
+local VoxelDebrisVFX = require(DestFolder:WaitForChild("VoxelDebrisVFX"))
 
 local DestructionVFX = {}
 
@@ -26,9 +27,6 @@ function DestructionVFX.HandleEvent(payload: Types.WorldDestructionPayload)
 		local power = payload.Power or 1.4
 		local col = payload.Color or GameConfig.Colors.KiCyan
 
-		if pos and not payload.SkipCrater then
-			CraterVFX.Spawn(pos, payload.Normal, payload.AllowWallCrater == true, payload.Radius or 8, power, col)
-		end
 		if origin and payload.BrokenTrees then
 			for _, tree in ipairs(payload.BrokenTrees) do
 				TreeVFX.SpawnBreak(tree, origin, power)
@@ -51,10 +49,11 @@ function DestructionVFX.HandleEvent(payload: Types.WorldDestructionPayload)
 		end
 		if payload.CollapsedMountains then
 			for _, mItem in ipairs(payload.CollapsedMountains) do
-				local clearRad = math.max(mItem.Size.X, mItem.Size.Y, mItem.Size.Z) * 0.85
-				CraterVFX.ClearNear(mItem.Position, clearRad)
 				RockMountainVFX.SpawnMountainCollapse(mItem, col, power)
 			end
+		end
+		if origin and payload.CarvedCubes and #payload.CarvedCubes > 0 then
+			VoxelDebrisVFX.SpawnCubes(payload.CarvedCubes, origin, power, col)
 		end
 
 	elseif payload.Kind == "WindBatch" then
@@ -64,7 +63,7 @@ function DestructionVFX.HandleEvent(payload: Types.WorldDestructionPayload)
 			end
 		end
 		if payload.EjectGroundDebris and payload.Position then
-			CraterVFX.PulseChargeGround(payload.Position, payload.Power or 0.8, payload.Color or GameConfig.Colors.KiCyan)
+			DebrisPool.PulseChargeGround(payload.Position, payload.Power or 0.8)
 		end
 
 	elseif payload.Kind == "PropRegrow" and payload.Position then

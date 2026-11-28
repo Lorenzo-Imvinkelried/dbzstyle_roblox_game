@@ -32,6 +32,9 @@ function DebrisPool.LaunchChunk(
 	chunk.CanQuery = false
 	chunk.CanTouch = false
 	chunk.CastShadow = false
+	pcall(function()
+		chunk.CollisionGroup = "VfxDebris"
+	end)
 	chunk.Parent = VFXPrimitives.GetFolder()
 
 	table.insert(_activeDebris, chunk)
@@ -80,6 +83,26 @@ function DebrisPool.SpawnSurfaceBurst(
 		local sz = Vector3.new(0.65 + math.random() * 0.9, 0.55 + math.random() * 0.75, 0.65 + math.random() * 0.9)
 		DebrisPool.LaunchChunk(surfPos + surfNormal * 0.8 + tang * 1.4, sz, color, material, vel, cfg.DebrisLifetime)
 	end
+end
+
+-- Levanta pequenas piedritas al cargar Ki cerca del suelo (sin circulos planos ni empuje al jugador)
+function DebrisPool.PulseChargeGround(position: Vector3, power: number)
+	local params = RaycastParams.new()
+	params.FilterType = Enum.RaycastFilterType.Exclude
+	local exclude: { Instance } = {}
+	local vfxFolder = workspace:FindFirstChild(GameConfig.Arena.VfxFolderName)
+	if vfxFolder then
+		table.insert(exclude, vfxFolder)
+	end
+	params.FilterDescendantsInstances = exclude
+	local hit = workspace:Raycast(position + Vector3.new(0, 2, 0), Vector3.new(0, -14, 0), params)
+	if not hit or not hit.Instance or not hit.Instance:IsA("BasePart") or hit.Normal.Y < 0.72 then
+		return
+	end
+	local mat = if hit.Instance.Material == Enum.Material.Grass then Enum.Material.Slate else hit.Instance.Material
+	local col = hit.Instance.Color:Lerp(Color3.fromRGB(95, 90, 82), 0.42)
+	local count = math.clamp(math.floor(2 + power * 0.9), 2, 4)
+	DebrisPool.SpawnSurfaceBurst(hit.Position, hit.Normal.Unit, Vector3.new(1, 0, 0), Vector3.new(0, 0, 1), col, mat, math.clamp(power, 0.5, 1.3), count)
 end
 
 return DebrisPool

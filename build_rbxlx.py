@@ -380,9 +380,23 @@ def mesa_model_xml(name: str, idx: int, x: float, z: float, width: float, height
 def build_arena_parts() -> str:
     arena_children: list[str] = []
 
-    # 1) Valle inmenso 2048 x 2048 studs (4x mas grande que antes)
-    p, _ = part_xml("GrassGround", (0, -2.0, 0), (2048, 4, 2048), (84, 146, 70), MAT_GRASS)
+    # 1) Base del Valle 2048x2048 con capa Bedrock indestructible (Y = -32) + bordes externos
+    #    y placeholder de pasto (1536x32x1536) que VoxelWorld convierte en 576 bloques Lazy Voxel al arrancar
+    p, _ = part_xml("BedrockFloor", (0, -34.0, 0), (2048, 4, 2048), (32, 34, 42), MAT_SLATE)
     arena_children.append(p)
+    p, _ = part_xml("StudioGroundPlaceholder", (0, -16.0, 0), (1536, 32, 1536), (84, 146, 70), MAT_GRASS)
+    arena_children.append(p)
+
+    # Bordes exteriores del horizonte fuera del area voxel jugable (768..1024)
+    outer_slabs = [
+        ("OuterGrassNorth", (0, -16.0, -896.0), (2048, 32, 256)),
+        ("OuterGrassSouth", (0, -16.0, 896.0), (2048, 32, 256)),
+        ("OuterGrassWest", (-896.0, -16.0, 0), (256, 32, 1536)),
+        ("OuterGrassEast", (896.0, -16.0, 0), (256, 32, 1536)),
+    ]
+    for s_name, s_pos, s_size in outer_slabs:
+        p, _ = part_xml(s_name, s_pos, s_size, (76, 134, 64), MAT_GRASS)
+        arena_children.append(p)
 
     # 2) Plataforma Tenkaichi / Dojo Central (104 x 104) con 4 salidas abiertas al valle
     p, _ = part_xml("DojoPlatform", (0, 0.25, -4), (104, 0.5, 104), (225, 222, 212), MAT_MARBLE)
