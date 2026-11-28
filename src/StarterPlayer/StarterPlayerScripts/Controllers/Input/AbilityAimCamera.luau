@@ -1,7 +1,8 @@
 --!strict
 -- StarterPlayer/StarterPlayerScripts/Controllers/Input/AbilityAimCamera.luau
--- Camara libre 360° en tercera persona (estilo hombro/apuntado) mientras se carga/dispara
--- el Kamehameha: bloquea cursor al centro con mira, rota todo el personaje e inclina el torso en 3D.
+-- Dos modos de camara al cargar/disparar Kamehameha (alternables en vivo con tecla [V]):
+-- 1) Camara Lock 360° (mouse centrado + mira + seguimiento de camara y personaje)
+-- 2) Cursor Libre (camara libre sin bloquear para ver el Kame desde cualquier angulo mientras sigue el cursor)
 
 local Players = game:GetService("Players")
 local ReplicatedStorage = game:GetService("ReplicatedStorage")
@@ -13,6 +14,7 @@ local LocalPlayer = Players.LocalPlayer
 local Shared = ReplicatedStorage:WaitForChild("Shared")
 local GameConfig = require(Shared:WaitForChild("Config"):WaitForChild("GameConfig"))
 local MathUtils = require(Shared:WaitForChild("Utils"):WaitForChild("MathUtils"))
+local CursorAim = require(script.Parent:WaitForChild("CursorAim"))
 local FeedbackVFX = require(script.Parent.Parent:WaitForChild("VFX"):WaitForChild("FeedbackVFX"))
 
 local AbilityAimCamera = {}
@@ -24,10 +26,12 @@ local SHOULDER_OFFSET = Vector3.new(2.05, 0.72, 0)
 
 local _active = false
 local _firingHold = false
+local _freeCursorMode = false
 local _startedAt = 0
 local _maxChargeTime = 2.6
 local _renderConn: RBXScriptConnection? = nil
 local _animController: any = nil
+local _soundController: any = nil
 local _trackedChar: Model? = nil
 local _currentOffset = Vector3.zero
 
@@ -81,7 +85,50 @@ local function ensureCrosshair()
 	_crosshairStroke = stroke
 end
 
+local function applyLockVisualState()
+	local lockedNow = _active and not _freeCursorMode and not _firingHold
+	if lockedNow then
+		UserInputService.MouseBehavior = Enum.MouseBehavior.LockCenter
+		UserInputService.MouseIconEnabled = false
+		if _crosshairGui then
+			_crosshairGui.Enabled = true
+		end
+	else
+		UserInputService.MouseBehavior = Enum.MouseBehavior.Default
+		UserInputService.MouseIconEnabled = true
+		if _crosshairGui then
+			_crosshairGui.Enabled = false
+		end
+		if _freeCursorMode then
+			_currentOffset = Vector3.zero
+			FeedbackVFX.SetBaseCameraOffset(Vector3.zero)
+			local cam = workspace.CurrentCamera
+			if cam and math.abs(cam.FieldOfView - DEFAULT_FOV) > 0.2 then
+				TweenService:Create(cam, TweenInfo.new(0.2, Enum.EasingStyle.Quad, Enum.EasingDirection.Out), {
+					FieldOfView = DEFAULT_FOV,
+				}):Play()
+			end
+		end
+	end
+end
+
+function AbilityAimCamera.IsFreeCursorMode(): boolean
+	return _freeCursorMode
+end
+
+function AbilityAimCamera.ToggleFreeCursor(): boolean
+	_freeCursorMode = not _freeCursorMode
+	LocalPlayer:SetAttribute("KameFreeCursor", _freeCursorMode)
+	applyLockVisualState()
+	return _freeCursorMode
+end
+
 function AbilityAimCamera.GetAimDirection(hrp: BasePart): Vector3
+	if _freeCursorMode then
+		local shootDir = CursorAim.GetDirections(hrp)
+		return shootDir
+	end
+
 	local cam = workspace.CurrentCamera
 	if not cam then
 		return hrp.CFrame.LookVector
@@ -118,7 +165,7 @@ function AbilityAimCamera.GetChargeFraction(): number
 	return math.clamp((os.clock() - _startedAt) / math.max(_maxChargeTime, 0.2), 0, 1)
 end
 
-function AbilityAimCamera.Begin(animController: any, character: Model, hrp: BasePart, maxChargeTime: number, color: Color3)
+function AbilityAimCamera.Begin(animController: any, soundController: any, character: Model, hrp: BasePart, maxChargeTime: number, color: Color3)
 	AbilityAimCamera.End()
 	ensureCrosshair()
 
@@ -127,20 +174,18 @@ function AbilityAimCamera.Begin(animController: any, character: Model, hrp: Base
 	_startedAt = os.clock()
 	_maxChargeTime = maxChargeTime
 	_animController = animController
+	_soundController = soundController
 	_trackedChar = character
 	_currentOffset = Vector3.zero
 
-	UserInputService.MouseBehavior = Enum.MouseBehavior.LockCenter
-	UserInputService.MouseIconEnabled = false
-	if _crosshairGui then
-		_crosshairGui.Enabled = true
-	end
 	if _crosshairStroke then
 		_crosshairStroke.Color = color
 	end
+	applyLockVisualState()
 
 	_renderConn = RunService.RenderStepped:Connect(function(dt)
-		if not _active or not character.Parent or not hrp.Parent then
+		local hum = character:FindFirstChildOfClass("Humanoid")
+		if not _active or not character.Parent or not hrp.Parent or not hum or hum.Health <= 0 then
 			AbilityAimCamera.End()
 			return
 		end
@@ -149,24 +194,28 @@ function AbilityAimCamera.Begin(animController: any, character: Model, hrp: Base
 			return
 		end
 
-		-- Mantiene el mouse centrado para rotacion libre 360° en tercera persona
-		UserInputService.MouseBehavior = Enum.MouseBehavior.LockCenter
-		local lerpAlpha = math.clamp(dt * 12, 0.05, 1)
-		_currentOffset = _currentOffset:Lerp(SHOULDER_OFFSET, lerpAlpha)
-		FeedbackVFX.SetBaseCameraOffset(_currentOffset)
-
 		local frac = math.clamp((os.clock() - _startedAt) / math.max(_maxChargeTime, 0.2), 0, 1)
-		if not _firingHold then
-			local targetFov = DEFAULT_FOV - (DEFAULT_FOV - CHARGE_TARGET_FOV) * frac
-			cam.FieldOfView += (targetFov - cam.FieldOfView) * math.clamp(dt * 8, 0.05, 1)
+		if not _firingHold and _soundController then
+			_soundController:UpdateLoopPitch(character, "KameCharge", 0.72 + frac * 1.15, 0.78 + frac * 0.55)
 		end
 
-		if _crosshairRing then
-			local sz = math.floor(34 - frac * 12 + math.sin(os.clock() * 20) * (1.5 * frac))
-			_crosshairRing.Size = UDim2.fromOffset(sz, sz)
+		if not _freeCursorMode then
+			if not _firingHold then
+				UserInputService.MouseBehavior = Enum.MouseBehavior.LockCenter
+				local targetFov = DEFAULT_FOV - (DEFAULT_FOV - CHARGE_TARGET_FOV) * frac
+				cam.FieldOfView += (targetFov - cam.FieldOfView) * math.clamp(dt * 8, 0.05, 1)
+			end
+			local lerpAlpha = math.clamp(dt * 12, 0.05, 1)
+			_currentOffset = _currentOffset:Lerp(SHOULDER_OFFSET, lerpAlpha)
+			FeedbackVFX.SetBaseCameraOffset(_currentOffset)
+
+			if _crosshairRing then
+				local sz = math.floor(34 - frac * 12 + math.sin(os.clock() * 20) * (1.5 * frac))
+				_crosshairRing.Size = UDim2.fromOffset(sz, sz)
+			end
 		end
 
-		-- Todo el personaje sigue la direccion de la camara/cursor en 3D (yaw + pitch superior)
+		-- En ambos modos todo el personaje apunta en 3D hacia la mira o hacia el cursor libre
 		local aimDir = AbilityAimCamera.GetAimDirection(hrp)
 		local flatAim = MathUtils.SafeFlatUnit(aimDir, hrp.CFrame.LookVector)
 		hrp.CFrame = CFrame.lookAt(hrp.Position, hrp.Position + flatAim)
@@ -183,12 +232,14 @@ function AbilityAimCamera.OnFireRecoil(chargeRatio: number)
 		return
 	end
 	_firingHold = true
-	local cam = workspace.CurrentCamera
-	if cam then
-		local kickFov = DEFAULT_FOV + (FIRE_RECOIL_FOV - DEFAULT_FOV) * (0.4 + chargeRatio * 0.6)
-		TweenService:Create(cam, TweenInfo.new(0.10, Enum.EasingStyle.Exponential, Enum.EasingDirection.Out), {
-			FieldOfView = kickFov,
-		}):Play()
+	if not _freeCursorMode then
+		local cam = workspace.CurrentCamera
+		if cam then
+			local kickFov = DEFAULT_FOV + (FIRE_RECOIL_FOV - DEFAULT_FOV) * (0.4 + chargeRatio * 0.6)
+			TweenService:Create(cam, TweenInfo.new(0.10, Enum.EasingStyle.Exponential, Enum.EasingDirection.Out), {
+				FieldOfView = kickFov,
+			}):Play()
+		end
 	end
 	if _crosshairGui then
 		_crosshairGui.Enabled = false
@@ -217,6 +268,7 @@ function AbilityAimCamera.End()
 	if _animController and _trackedChar then
 		_animController:SetAimPitch(_trackedChar, 0)
 	end
+	_soundController = nil
 	_trackedChar = nil
 	local cam = workspace.CurrentCamera
 	if cam and math.abs(cam.FieldOfView - DEFAULT_FOV) > 0.2 then

@@ -43,6 +43,7 @@ function AbilityInput.CancelCharge(controllers: Types.ControllerRegistry, trainA
 	if char then
 		controllers.AnimationController:Stop(char, "KameCharge")
 		controllers.VFXController:StopKameCharge(char)
+		controllers.SoundController:SetLoop(char, "KameCharge", nil)
 	end
 	trainActionEvent:FireServer("AbilityChargeCancel")
 end
@@ -80,10 +81,30 @@ function AbilityInput.StartCharge(
 		or ((LocalPlayer:GetAttribute("Poder") :: number?) or 10)
 	local pScale = MathUtils.ComputePowerScale(effPower)
 
-	AbilityAimCamera.Begin(controllers.AnimationController, char, hrp, ability.MaxChargeTime, ability.PrimaryColor)
+	AbilityAimCamera.Begin(
+		controllers.AnimationController,
+		controllers.SoundController,
+		char,
+		hrp,
+		ability.MaxChargeTime,
+		ability.PrimaryColor
+	)
 	controllers.AnimationController:Play(char, "KameCharge", 1.0)
 	controllers.VFXController:StartKameCharge(char, ability.PrimaryColor, ability.CoreColor, ability.MaxChargeTime, pScale)
+	controllers.SoundController:SetLoop(char, "KameCharge", "KameChargeLoop", 0.85, 0.72)
 	trainActionEvent:FireServer("AbilityChargeStart", { abilityId = ability.Id })
+
+	local hum = char:FindFirstChildOfClass("Humanoid")
+	if hum then
+		hum.Died:Once(function()
+			if _chargingAbilityId == ability.Id then
+				_chargingAbilityId = nil
+				AbilityAimCamera.End()
+				controllers.VFXController:StopKameCharge(char)
+				controllers.SoundController:SetLoop(char, "KameCharge", nil)
+			end
+		end)
+	end
 end
 
 function AbilityInput.ReleaseCharge(
@@ -115,6 +136,7 @@ function AbilityInput.ReleaseCharge(
 
 	LocalPlayer:SetAttribute("CD_Ability_" .. ability.Id, os.clock() + ability.Cooldown)
 	controllers.VFXController:StopKameCharge(char)
+	controllers.SoundController:SetLoop(char, "KameCharge", nil)
 	controllers.AnimationController:Play(char, "KameFire", 1.0)
 	controllers.VFXController:AddCameraShake(0.45 + chargeRatio * 1.05)
 	AbilityAimCamera.OnFireRecoil(chargeRatio)
@@ -136,7 +158,9 @@ function AbilityInput.ToggleSlot(controllers: Types.ControllerRegistry, trainAct
 		return
 	end
 	local cur = (LocalPlayer:GetAttribute("SelectedAbilitySlot") :: number?) or 0
-	LocalPlayer:SetAttribute("SelectedAbilitySlot", if cur == slotIndex then 0 else slotIndex)
+	local nextSlot = if cur == slotIndex then 0 else slotIndex
+	LocalPlayer:SetAttribute("SelectedAbilitySlot", nextSlot)
+	controllers.SoundController:PlayUI("UiClick", if nextSlot > 0 then 1.12 else 0.88)
 end
 
 function AbilityInput.Unequip(controllers: Types.ControllerRegistry, trainActionEvent: RemoteEvent, abilityId: string)
@@ -146,6 +170,21 @@ function AbilityInput.Unequip(controllers: Types.ControllerRegistry, trainAction
 		LocalPlayer:SetAttribute("SelectedAbilitySlot", 0)
 	end
 	trainActionEvent:FireServer("UnequipAbility", { abilityId = abilityId })
+end
+
+function AbilityInput.ToggleCameraMode(controllers: Types.ControllerRegistry)
+	local isFree = AbilityAimCamera.ToggleFreeCursor()
+	controllers.SoundController:PlayUI("UiClick", if isFree then 1.18 else 0.94)
+	local char = LocalPlayer.Character
+	local hrp = char and char:FindFirstChild("HumanoidRootPart") :: BasePart?
+	if hrp then
+		controllers.VFXController:SpawnFloatingText(
+			hrp.Position + Vector3.new(0, 2.5, 0),
+			if isFree then "Kame: CURSOR LIBRE [V]" else "Kame: CÁMARA LOCK [V]",
+			if isFree then Color3.fromRGB(110, 245, 195) else Color3.fromRGB(78, 212, 255),
+			false
+		)
+	end
 end
 
 function AbilityInput.ResetOnRespawn()

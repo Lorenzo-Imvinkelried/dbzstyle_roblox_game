@@ -252,4 +252,54 @@ function KamehamehaVFX.SpawnBeam(
 	end
 end
 
+function KamehamehaVFX.SpawnDetonation(
+	position: Vector3,
+	radius: number,
+	chargeRatio: number,
+	color: Color3,
+	coreColor: Color3,
+	powerScale: number?,
+	explodedTargets: { Vector3 }?
+)
+	local s = math.clamp(1.1 + chargeRatio * 1.85 + (radius / 26) * 0.55, 1.1, 3.5)
+	CombatVFX.SpawnKiExplosion(position, color, s)
+
+	local coreFlash = VFXPrimitives.MakeNeonPart(Enum.PartType.Ball, Vector3.new(2.2, 2.2, 2.2), coreColor, 0.02)
+	coreFlash.CFrame = CFrame.new(position)
+	Debris:AddItem(coreFlash, 0.55)
+	TweenService:Create(coreFlash, TweenInfo.new(0.48, Enum.EasingStyle.Exponential, Enum.EasingDirection.Out), {
+		Size = Vector3.new(radius * 1.35, radius * 1.35, radius * 1.35),
+		Transparency = 1,
+	}):Play()
+
+	local dome = VFXPrimitives.MakeNeonPart(Enum.PartType.Ball, Vector3.new(3.0, 3.0, 3.0), color, 0.12)
+	dome.CFrame = CFrame.new(position)
+	Debris:AddItem(dome, 0.68)
+	TweenService:Create(dome, TweenInfo.new(0.62, Enum.EasingStyle.Exponential, Enum.EasingDirection.Out), {
+		Size = Vector3.new(radius * 1.95, radius * 1.95, radius * 1.95),
+		Transparency = 1,
+	}):Play()
+
+	for i = 1, 3 do
+		local ring = VFXPrimitives.MakeNeonPart(Enum.PartType.Cylinder, Vector3.new(0.35, 3.5, 3.5), color, 0.1)
+		ring.CFrame = CFrame.new(position) * CFrame.Angles(math.rad(i * 55), math.rad(i * 40), math.rad(90))
+		Debris:AddItem(ring, 0.62)
+		TweenService:Create(ring, TweenInfo.new(0.56, Enum.EasingStyle.Exponential, Enum.EasingDirection.Out), {
+			Size = Vector3.new(0.08, radius * 2.15, radius * 2.15),
+			Transparency = 1,
+		}):Play()
+	end
+
+	if explodedTargets then
+		local maxTargetBlasts = math.min(#explodedTargets, 8)
+		local targetScale = 1.0 + chargeRatio * 1.2 * math.min(powerScale or 1, 2.2) * 0.6
+		for i = 1, maxTargetBlasts do
+			local tPos = explodedTargets[i]
+			if typeof(tPos) == "Vector3" then
+				CombatVFX.SpawnKiExplosion(tPos, color, math.clamp(targetScale, 1.0, 2.4))
+			end
+		end
+	end
+end
+
 return KamehamehaVFX

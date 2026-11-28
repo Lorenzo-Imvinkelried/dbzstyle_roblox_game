@@ -33,7 +33,7 @@ AbilitiesData.List = {
 		PrimaryColor = Color3.fromRGB(48, 198, 255),
 		CoreColor = Color3.fromRGB(238, 252, 255),
 		AccentColor = Color3.fromRGB(16, 104, 255),
-		Description = "Mantené Click Izq. para cargar la esfera con cámara libre 360° y soltá para lanzar un rayo explosivo. Más carga = más daño y explosión.",
+		Description = "Mantené Click Izq. para cargar y soltá para disparar un rayo explosivo (tecla V: alterna cámara Lock / Cursor Libre). Si morís cargando, estalla en el lugar.",
 	},
 } :: { Types.AbilityDef }
 

@@ -34,7 +34,7 @@ function AbilityHotbar.new(parent: ScreenGui, onSelectSlot: (number) -> ()): Abi
 	-- Barra compacta de carga de habilidad (solo visible mientras mantenes Click cargando)
 	local chargeWrap = Instance.new("Frame")
 	chargeWrap.Name = "AbilityChargeBar"
-	chargeWrap.Size = UDim2.fromOffset(250, 24)
+	chargeWrap.Size = UDim2.fromOffset(316, 24)
 	chargeWrap.AnchorPoint = Vector2.new(0.5, 1)
 	chargeWrap.Position = UDim2.new(0.5, 0, 1, -96)
 	chargeWrap.BackgroundColor3 = Color3.fromRGB(12, 16, 26)
@@ -209,7 +209,10 @@ function AbilityHotbar:Update(player: Player)
 		self._chargeWrap.Visible = true
 		self._chargeFill.Size = UDim2.fromScale(chargeFrac, 1)
 		local pct = math.floor(chargeFrac * 100 + 0.5)
-		self._chargeLabel.Text = if pct >= 100 then "¡KAMEHAMEHA AL MÁXIMO! (SOLTÁ)" else string.format("CARGANDO KAMEHAMEHA... %d%%", pct)
+		local camTag = if AbilityAimCamera.IsFreeCursorMode() then "Cursor Libre [V]" else "Cámara Lock [V]"
+		self._chargeLabel.Text = if pct >= 100
+			then ("¡MÁXIMO! (SOLTÁ) • " .. camTag)
+			else string.format("KAMEHAMEHA %d%% • %s", pct, camTag)
 		self._chargeFill.BackgroundColor3 = if pct >= 100 then Color3.fromRGB(165, 242, 255) else Color3.fromRGB(48, 198, 255)
 	else
 		self._chargeWrap.Visible = false
