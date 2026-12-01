@@ -51,19 +51,20 @@ function ActionHelpers.HandleKiChargeStart(
 	stats:ApplyCharacterScaling(player)
 
 	local powerScale = stats:GetPowerScale(player)
+	local effPower = stats:GetStat(player, "PoderEfectivo", stats:GetStat(player, "Poder", 10))
 	local originPos = ActionHelpers.ResolveClientPos(hrp, payload, 18)
 	actionBroadcast:FireAllClients(player, "KiChargeStart", {
 		formId = activeFormId,
 		powerScale = powerScale,
 	})
 
-	if powerScale >= GameConfig.Destruction.KiChargeCrackPowerThreshold then
+	if effPower >= GameConfig.Voxel.MinKiChargeCarvePower then
 		chargeCraterDone[player] = true
 		local auraColor = if activeForm then activeForm.PrimaryColor else GameConfig.Colors.KiCyan
 		local skipUid = ActionHelpers.ShouldSkipLocalCrater(player, payload)
 		services.DestructionService:TriggerBlast(
 			originPos,
-			4.8 * powerScale,
+			3.8 * powerScale,
 			0.8 * powerScale,
 			auraColor,
 			Vector3.new(0, 1, 0),
@@ -123,9 +124,10 @@ function ActionHelpers.HandleKiChargeTick(
 	)
 	services.EnemyService:ApplyAuraPressure(player, originPos, true)
 
-	if not chargeCraterDone[player] and powerScale >= cfg.KiChargeCrackPowerThreshold then
+	local effPower = stats:GetStat(player, "PoderEfectivo", stats:GetStat(player, "Poder", 10))
+	if not chargeCraterDone[player] and effPower >= GameConfig.Voxel.MinKiChargeCarvePower then
 		chargeCraterDone[player] = true
-		services.DestructionService:TriggerBlast(originPos, 4.8 * powerScale, 0.8 * powerScale, auraColor, Vector3.new(0, 1, 0), false, nil, player, 18)
+		services.DestructionService:TriggerBlast(originPos, 3.8 * powerScale, 0.8 * powerScale, auraColor, Vector3.new(0, 1, 0), false, nil, player, 18)
 	end
 end
 

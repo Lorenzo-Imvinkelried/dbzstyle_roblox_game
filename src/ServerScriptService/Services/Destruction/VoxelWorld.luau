@@ -84,7 +84,8 @@ local function carveChunk(
 	end
 	local cfg = GameConfig.Voxel
 	local isGround = (chunk.Kind == "Ground")
-	local minVoxel = if isGround then cfg.MinGroundVoxel else cfg.MinMountainVoxel
+	-- LOD adaptativo: micro-bloques 2x2x2 para roturas pequenas/medias, 4x4x4 en megablasts endgame
+	local minVoxel = if prim.Radius <= cfg.FineMaxRadius then cfg.FineVoxelSize else cfg.CoarseVoxelSize
 	local sourceParts: { BasePart } = if chunk.Subdivided then chunk.ActiveParts else { chunk.RootPart }
 
 	local nextParts: { BasePart } = {}
@@ -147,12 +148,17 @@ local function carveChunk(
 	return totalCarved, partsUsed
 end
 
-local function collectCandidateChunks(minBounds: Vector3, maxBounds: Vector3): { VoxelChunk }
+local function collectCandidateChunks(
+	minBounds: Vector3,
+	maxBounds: Vector3,
+	allowGround: boolean,
+	allowMountain: boolean
+): { VoxelChunk }
 	local cfg = GameConfig.Voxel
 	local tile = cfg.TileSizeXZ
 	local candidates: { VoxelChunk } = {}
 
-	if minBounds.Y <= 4 and maxBounds.Y >= -(cfg.GroundDepth + 2) then
+	if allowGround and minBounds.Y <= 4 and maxBounds.Y >= -(cfg.GroundDepth + 2) then
 		local gxMin = math.floor(minBounds.X / tile)
 		local gxMax = math.floor(maxBounds.X / tile)
 		local gzMin = math.floor(minBounds.Z / tile)
@@ -167,19 +173,30 @@ local function collectCandidateChunks(minBounds: Vector3, maxBounds: Vector3): {
 		end
 	end
 
-	local center = (minBounds + maxBounds) * 0.5
-	local halfRad = (maxBounds - minBounds).Magnitude * 0.5
-	for _, mChunk in ipairs(_mountainChunks) do
-		if (mChunk.OrigCF.Position - center).Magnitude <= (mChunk.BoundRadius + halfRad) then
-			table.insert(candidates, mChunk)
+	if allowMountain then
+		local center = (minBounds + maxBounds) * 0.5
+		local halfRad = (maxBounds - minBounds).Magnitude * 0.5
+		for _, mChunk in ipairs(_mountainChunks) do
+			if (mChunk.OrigCF.Position - center).Magnitude <= (mChunk.BoundRadius + halfRad) then
+				table.insert(candidates, mChunk)
+			end
 		end
 	end
 
 	return candidates
 end
 
-local function runCarve(prim: VoxelOctree.CarvePrimitive, minB: Vector3, maxB: Vector3): ({ Types.VoxelDebrisItem }, number)
-	local candidates = collectCandidateChunks(minB, maxB)
+local function runCarve(
+	prim: VoxelOctree.CarvePrimitive,
+	minB: Vector3,
+	maxB: Vector3,
+	allowGround: boolean,
+	allowMountain: boolean
+): ({ Types.VoxelDebrisItem }, number)
+	if not allowGround and not allowMountain then
+		return {}, 0
+	end
+	local candidates = collectCandidateChunks(minB, maxB, allowGround, allowMountain)
 	local debrisOut: { Types.VoxelDebrisItem } = {}
 	local totalCarved = 0
 	local partsUsed = 0
@@ -200,18 +217,29 @@ local function runCarve(prim: VoxelOctree.CarvePrimitive, minB: Vector3, maxB: V
 	return debrisOut, totalCarved
 end
 
-function VoxelWorld.CarveSphere(center: Vector3, radius: number): ({ Types.VoxelDebrisItem }, number)
-	local r = math.clamp(radius, 3.2, 26)
+function VoxelWorld.CarveSphere(
+	center: Vector3,
+	radius: number,
+	allowGround: boolean?,
+	allowMountain: boolean?
+): ({ Types.VoxelDebrisItem }, number)
+	local r = math.clamp(radius, 1.8, 22)
 	local pad = Vector3.new(r + 2, r + 2, r + 2)
 	return runCarve({
 		Kind = "Sphere",
 		Center = center,
 		Radius = r,
-	}, center - pad, center + pad)
+	}, center - pad, center + pad, allowGround ~= false, allowMountain ~= false)
 end
 
-function VoxelWorld.CarveCapsule(segA: Vector3, segB: Vector3, radius: number): ({ Types.VoxelDebrisItem }, number)
-	local r = math.clamp(radius, 3.5, 16)
+function VoxelWorld.CarveCapsule(
+	segA: Vector3,
+	segB: Vector3,
+	radius: number,
+	allowGround: boolean?,
+	allowMountain: boolean?
+): ({ Types.VoxelDebrisItem }, number)
+	local r = math.clamp(radius, 2.0, 14)
 	local pad = r + 2
 	local minB = Vector3.new(math.min(segA.X, segB.X) - pad, math.min(segA.Y, segB.Y) - pad, math.min(segA.Z, segB.Z) - pad)
 	local maxB = Vector3.new(math.max(segA.X, segB.X) + pad, math.max(segA.Y, segB.Y) + pad, math.max(segA.Z, segB.Z) + pad)
@@ -220,7 +248,7 @@ function VoxelWorld.CarveCapsule(segA: Vector3, segB: Vector3, radius: number): 
 		Center = segA,
 		SegB = segB,
 		Radius = r,
-	}, minB, maxB)
+	}, minB, maxB, allowGround ~= false, allowMountain ~= false)
 end
 
 function VoxelWorld.IsMountainInstance(inst: Instance?): boolean

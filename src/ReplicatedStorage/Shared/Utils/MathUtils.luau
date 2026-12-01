@@ -151,6 +151,16 @@ function MathUtils.ComputePowerScale(powerLevel: number): number
 	return 1 + bonus
 end
 
+-- Factor de destruccion de terreno (0 si no alcanza el Poder Efectivo requerido, 0.24..1.0 progresivo)
+function MathUtils.ComputeDestructionScale(effectivePower: number, minPower: number): number
+	if effectivePower < minPower then
+		return 0
+	end
+	local ratio = effectivePower / math.max(minPower, 1)
+	local decades = math.log10(math.max(1, ratio))
+	return math.clamp(0.24 + decades * 0.135, 0.24, 1.0)
+end
+
 function MathUtils.ComputeAttackSpeedMult(agilidad: number): number
 	local sc = GameConfig.Scaling
 	local extra = math.max(0, agilidad - 1)

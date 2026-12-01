@@ -6,6 +6,7 @@ local ReplicatedStorage = game:GetService("ReplicatedStorage")
 
 local Shared = ReplicatedStorage:WaitForChild("Shared")
 local GameConfig = require(Shared:WaitForChild("Config"):WaitForChild("GameConfig"))
+local MathUtils = require(Shared:WaitForChild("Utils"):WaitForChild("MathUtils"))
 local Types = require(Shared:WaitForChild("Utils"):WaitForChild("Types"))
 local Network = require(ReplicatedStorage:WaitForChild("Remotes"):WaitForChild("Network"))
 
@@ -134,15 +135,19 @@ function KameResolution.FireBeam(
 	local hitMountain = rayRes ~= nil and services.DestructionService:IsMountainInstance(rayRes.Instance)
 	local hitGround = rayRes ~= nil and rayRes.Instance and rayRes.Instance:GetAttribute("VoxelKind") == "Ground"
 
-	-- Perforacion real en bloques: el Kamehameha excava tuneles profundos atravesando montanas o zanjas en el suelo
+	-- Perforacion real en bloques escalada por Poder Efectivo (montanas requieren poder alto)
+	local vCfg = GameConfig.Voxel
+	local effPower = services.StatsService:GetStat(player, "PoderEfectivo", services.StatsService:GetStat(player, "Poder", 10))
+	local mScale = MathUtils.ComputeDestructionScale(effPower, vCfg.MinMountainKamePower)
+	local gScale = MathUtils.ComputeDestructionScale(effPower, vCfg.MinKameCarvePower)
 	local carveEnd = endPos
-	if hitMountain and rayRes then
-		local pen = (18 + chargeRatio * 42) * math.clamp(0.85 + powerScale * 0.30, 0.9, 2.1)
+	if hitMountain and rayRes and mScale > 0 then
+		local pen = (8 + chargeRatio * 56) * mScale
 		local totalDist = math.min(range, (rayRes.Position - origin).Magnitude + pen)
 		carveEnd = origin + dir * totalDist
 		endPos = carveEnd
-	elseif hitGround and rayRes then
-		local pen = 5 + chargeRatio * 12
+	elseif hitGround and rayRes and gScale > 0 then
+		local pen = (2.5 + chargeRatio * 10) * gScale
 		carveEnd = rayRes.Position + dir * pen
 	end
 

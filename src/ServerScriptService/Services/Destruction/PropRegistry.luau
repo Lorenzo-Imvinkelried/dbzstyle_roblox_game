@@ -5,7 +5,9 @@
 local Players = game:GetService("Players")
 local ReplicatedStorage = game:GetService("ReplicatedStorage")
 
-local GameConfig = require(ReplicatedStorage:WaitForChild("Shared"):WaitForChild("Config"):WaitForChild("GameConfig"))
+local Shared = ReplicatedStorage:WaitForChild("Shared")
+local GameConfig = require(Shared:WaitForChild("Config"):WaitForChild("GameConfig"))
+local Types = require(Shared:WaitForChild("Utils"):WaitForChild("Types"))
 
 local PropRegistry = {}
 
@@ -194,6 +196,115 @@ function PropRegistry.MarkBroken(record: PropRecord, regenDelay: number, onRegro
 		record.CurrentHP = record.MaxHP
 		onRegrown(record)
 	end)
+end
+
+function PropRegistry.CollectInBlast(
+	position: Vector3,
+	clampedRadius: number,
+	power: number,
+	onRegrown: (PropRecord) -> ()
+): ({ Model }, { Model }, { Types.SwayItem })
+	local cfg = GameConfig.Destruction
+	local outerMargin = cfg.TreeBendOuterMargin * math.clamp(power, 1.0, 3.8)
+	local swayOuterRadius = clampedRadius + outerMargin
+
+	local brokenTrees: { Model } = {}
+	local shatteredBoulders: { Model } = {}
+	local swayTrees: { Types.SwayItem } = {}
+
+	for _, record in ipairs(_all) do
+		if not record.Destroyed and record.Model.Parent then
+			local propCenter = record.Position + Vector3.new(0, record.BoundsSize.Y * 0.35, 0)
+			local delta3D = propCenter - position
+			local dist3D = delta3D.Magnitude
+			local vertDist = math.abs(delta3D.Y)
+			local breakRange = clampedRadius + math.max(record.BoundsSize.X, record.BoundsSize.Z) * 0.25
+			if dist3D <= breakRange then
+				PropRegistry.MarkBroken(record, cfg.PropRegenTime, onRegrown)
+				if record.Kind == "Tree" then
+					table.insert(brokenTrees, record.Model)
+				else
+					table.insert(shatteredBoulders, record.Model)
+				end
+			elseif record.Kind == "Tree" and dist3D <= swayOuterRadius and vertDist <= math.min(swayOuterRadius * 0.72, 42) then
+				local falloff = 1 - ((dist3D - clampedRadius) / math.max(outerMargin, 1))
+				table.insert(swayTrees, {
+					Model = record.Model,
+					Intensity = math.clamp(falloff * power, 0.3, 2.8),
+				})
+			end
+		end
+	end
+
+	return brokenTrees, shatteredBoulders, swayTrees
+end
+
+function PropRegistry.CollectInMelee(
+	origin: Vector3,
+	lookUnit: Vector3,
+	reach: number,
+	powerScale: number,
+	oneShot: boolean,
+	onRegrown: (PropRecord) -> ()
+): ({ Model }, { Model }, { Types.SwayItem }, Vector3?)
+	local cfg = GameConfig.Destruction
+	local brokenTrees: { Model } = {}
+	local shatteredBoulders: { Model } = {}
+	local swayTrees: { Types.SwayItem } = {}
+	local struckPos: Vector3? = nil
+
+	for _, record in ipairs(_all) do
+		if not record.Destroyed and record.Model.Parent then
+			local toProp = record.Position - origin
+			local flatVec = Vector3.new(toProp.X, 0, toProp.Z)
+			local dist = flatVec.Magnitude
+			local maxVert = record.BoundsSize.Y * 0.65 + 6.5
+			if dist <= reach and math.abs(toProp.Y) <= maxVert then
+				local dot = if dist > 0.01 then flatVec.Unit:Dot(lookUnit) else 1
+				if dot > cfg.MeleeMinDot or dist <= cfg.MeleeCloseRange then
+					struckPos = struckPos or (record.Position + Vector3.new(0, 2.5, 0))
+					record.HitsTaken += 1
+					if oneShot or record.HitsTaken >= cfg.MeleeHitsToBreakBase then
+						PropRegistry.MarkBroken(record, cfg.PropRegenTime, onRegrown)
+						if record.Kind == "Tree" then
+							table.insert(brokenTrees, record.Model)
+						else
+							table.insert(shatteredBoulders, record.Model)
+						end
+					elseif record.Kind == "Tree" then
+						table.insert(swayTrees, {
+							Model = record.Model,
+							Intensity = math.clamp(0.95 * powerScale, 0.8, 1.8),
+						})
+					end
+				end
+			end
+		end
+	end
+
+	return brokenTrees, shatteredBoulders, swayTrees, struckPos
+end
+
+function PropRegistry.CollectTreesInWind(position: Vector3, radius: number, intensity: number): { Types.SwayItem }
+	local swayTrees: { Types.SwayItem } = {}
+	local maxVertWind = math.min(radius * 0.68, 40)
+	for _, record in ipairs(_all) do
+		if record.Kind == "Tree" and not record.Destroyed and record.Model.Parent then
+			local treeCenter = record.Position + Vector3.new(0, record.BoundsSize.Y * 0.35, 0)
+			local delta3D = treeCenter - position
+			local dist3D = delta3D.Magnitude
+			local vertDist = math.abs(delta3D.Y)
+			if dist3D <= radius and vertDist <= maxVertWind then
+				local falloff = math.clamp(1 - (dist3D / math.max(radius, 1)), 0.20, 1)
+				local vertFalloff = math.clamp(1 - (vertDist / math.max(maxVertWind, 1)) * 0.65, 0.25, 1)
+				table.insert(swayTrees, {
+					Model = record.Model,
+					Intensity = math.clamp(intensity * falloff * vertFalloff, 0.22, 2.8),
+				})
+			end
+		end
+	end
+	return swayTrees
 end
 
 return PropRegistry

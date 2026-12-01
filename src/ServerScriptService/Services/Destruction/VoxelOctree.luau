@@ -8,6 +8,7 @@ local ReplicatedStorage = game:GetService("ReplicatedStorage")
 local Shared = ReplicatedStorage:WaitForChild("Shared")
 local GameConfig = require(Shared:WaitForChild("Config"):WaitForChild("GameConfig"))
 local Types = require(Shared:WaitForChild("Utils"):WaitForChild("Types"))
+local VoxelMerge = require(script.Parent:WaitForChild("VoxelMerge"))
 
 local VoxelOctree = {}
 
@@ -125,18 +126,18 @@ local function isProtectedDojoBox(cf: CFrame, size: Vector3): boolean
 		and (p.Y + h.Y) > mn.Y and (p.Y - h.Y) < mx.Y
 end
 
--- Asigna color y material geologico realista segun profundidad Y (Pasto -> Tierra -> Piedra)
+-- Asigna color y material geologico realista segun profundidad Y (Pasto 2u -> Tierra -> Piedra)
 function VoxelOctree.ResolveGroundStyle(worldPos: Vector3, sizeY: number): (Color3, Enum.Material)
 	local cfg = GameConfig.Voxel
 	local topY = worldPos.Y + sizeY * 0.5
-	if topY >= -1.0 then
+	if topY >= -0.5 then
 		local dx = worldPos.X - cfg.LakeCenter.X
 		local dz = worldPos.Z - cfg.LakeCenter.Z
 		if (dx * dx + dz * dz) <= (cfg.LakeRadius * cfg.LakeRadius) then
 			return cfg.SandColor, Enum.Material.Concrete
 		end
 		return cfg.GrassColor, Enum.Material.Grass
-	elseif topY >= -10.5 then
+	elseif topY >= -7.5 then
 		return cfg.DirtColor, Enum.Material.Slate
 	end
 	return cfg.StoneColor, Enum.Material.Slate
@@ -152,7 +153,7 @@ local function pushDebrisSample(
 	if #debrisOut >= maxDebris then
 		return
 	end
-	local cubeSize = math.clamp(math.min(size.X, size.Y, size.Z), 1.8, 4.4)
+	local cubeSize = math.clamp(math.min(size.X, size.Y, size.Z), 0.85, 2.4)
 	table.insert(debrisOut, {
 		Pos = pos,
 		Color = color,
@@ -283,6 +284,9 @@ function VoxelOctree.CarveBox(
 	end
 
 	recurse(rootBox.CF, rootBox.Size, rootBox.Color, rootBox.Mat, rootBox.Scorched)
+	if changed and #survivors > 2 then
+		survivors = VoxelMerge.Compress(rootBox.CF, survivors)
+	end
 	return survivors, changed, carvedCount, carvedVol
 end
 

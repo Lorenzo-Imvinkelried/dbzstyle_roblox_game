@@ -260,19 +260,26 @@ GameConfig.Destruction = {
 	DetransformPowerRatio = 0.35,
 }
 
--- Motor de Destruccion Lazy Voxel (subdivision dinamica Octree hasta cubos 4x4x4)
+-- Motor de Destruccion Lazy Voxel (subdivision adaptativa Octree hasta micro-cubos 2x2x2 + Greedy Merge)
 GameConfig.Voxel = {
 	TileSizeXZ = 64,
 	GroundDepth = 32,
 	PlayableHalfExtent = 768,      -- 1536x1536 (24x24 = 576 bloques base de 64x32x64)
-	MinGroundVoxel = 4,            -- resolucion minima de bloquesitos del suelo (4x4x4 studs)
-	MinMountainVoxel = 4,          -- resolucion minima en montanas (tuneles reales de Kamehameha)
-	MaxActiveSubParts = 2200,      -- presupuesto global maximo de sub-bloques activos simultaneos
-	MaxCarvedPartsPerBlast = 360,  -- tope de seguridad por impacto gigante
-	ChunkRegenTime = 34.0,         -- segundos antes de fusionar y regenerar el bloque de suelo
-	MountainRegenTime = 40.0,      -- segundos antes de regenerar bloques de montana
+	FineVoxelSize = 2,             -- micro-bloques realistas 2x2x2 studs (8x mas fino que 4x4x4)
+	CoarseVoxelSize = 4,           -- bloques 4x4x4 solo en mega-explosiones endgame (> FineMaxRadius)
+	FineMaxRadius = 9.5,           -- radios <= 9.5 studs usan resolucion fina 2x2x2
+	MaxActiveSubParts = 2600,      -- presupuesto global maximo de sub-bloques activos simultaneos
+	MaxCarvedPartsPerBlast = 420,  -- tope de seguridad por impacto gigante
+	ChunkRegenTime = 30.0,         -- segundos antes de fusionar y regenerar el bloque de suelo
+	MountainRegenTime = 36.0,      -- segundos antes de regenerar bloques de montana
 	ScorchRimBlend = 0.42,         -- oscurecimiento de bordes recien excavados
-	MaxDebrisCubesPerBlast = 18,   -- cubos fisicos enviados al cliente por explosion
+	MaxDebrisCubesPerBlast = 20,   -- fragmentos fisicos enviados al cliente por explosion
+	-- Umbrales de Poder Efectivo para progresion realista (Fase 1 ya no rompe pozos gigantes)
+	MinGroundBlastPower = 1500,    -- Ki Blast / Transform / Ground Slam empiezan a picar el suelo (SSJ1+)
+	MinKiChargeCarvePower = 25000, -- Cargar Ki [C] empieza a agrietar el suelo (SSJ3-SSJ4+)
+	MinKameCarvePower = 400,       -- Kamehameha hace pequenas muescas finas desde temprano
+	MinMountainKamePower = 8000,   -- Kamehameha empieza a perforar montanas
+	MinMountainBlastPower = 25000, -- Ki Blasts y golpes pesados empiezan a picar montanas
 	DojoProtectMin = Vector3.new(-56, -40, -60),
 	DojoProtectMax = Vector3.new(56, 20, 52),
 	GrassColor = Color3.fromRGB(84, 146, 70),
