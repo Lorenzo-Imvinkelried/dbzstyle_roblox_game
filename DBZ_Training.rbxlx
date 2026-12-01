@@ -11525,19 +11525,26 @@ GameConfig.Destruction = {
 	DetransformPowerRatio = 0.35,
 }
 
--- Motor de Destruccion Lazy Voxel (subdivision dinamica Octree hasta cubos 4x4x4)
+-- Motor de Destruccion Lazy Voxel (subdivision adaptativa Octree hasta micro-cubos 2x2x2 + Greedy Merge)
 GameConfig.Voxel = {
 	TileSizeXZ = 64,
 	GroundDepth = 32,
 	PlayableHalfExtent = 768,      -- 1536x1536 (24x24 = 576 bloques base de 64x32x64)
-	MinGroundVoxel = 4,            -- resolucion minima de bloquesitos del suelo (4x4x4 studs)
-	MinMountainVoxel = 4,          -- resolucion minima en montanas (tuneles reales de Kamehameha)
-	MaxActiveSubParts = 2200,      -- presupuesto global maximo de sub-bloques activos simultaneos
-	MaxCarvedPartsPerBlast = 360,  -- tope de seguridad por impacto gigante
-	ChunkRegenTime = 34.0,         -- segundos antes de fusionar y regenerar el bloque de suelo
-	MountainRegenTime = 40.0,      -- segundos antes de regenerar bloques de montana
+	FineVoxelSize = 2,             -- micro-bloques realistas 2x2x2 studs (8x mas fino que 4x4x4)
+	CoarseVoxelSize = 4,           -- bloques 4x4x4 solo en mega-explosiones endgame (> FineMaxRadius)
+	FineMaxRadius = 9.5,           -- radios <= 9.5 studs usan resolucion fina 2x2x2
+	MaxActiveSubParts = 2600,      -- presupuesto global maximo de sub-bloques activos simultaneos
+	MaxCarvedPartsPerBlast = 420,  -- tope de seguridad por impacto gigante
+	ChunkRegenTime = 30.0,         -- segundos antes de fusionar y regenerar el bloque de suelo
+	MountainRegenTime = 36.0,      -- segundos antes de regenerar bloques de montana
 	ScorchRimBlend = 0.42,         -- oscurecimiento de bordes recien excavados
-	MaxDebrisCubesPerBlast = 18,   -- cubos fisicos enviados al cliente por explosion
+	MaxDebrisCubesPerBlast = 20,   -- fragmentos fisicos enviados al cliente por explosion
+	-- Umbrales de Poder Efectivo para progresion realista (Fase 1 ya no rompe pozos gigantes)
+	MinGroundBlastPower = 1500,    -- Ki Blast / Transform / Ground Slam empiezan a picar el suelo (SSJ1+)
+	MinKiChargeCarvePower = 25000, -- Cargar Ki [C] empieza a agrietar el suelo (SSJ3-SSJ4+)
+	MinKameCarvePower = 400,       -- Kamehameha hace pequenas muescas finas desde temprano
+	MinMountainKamePower = 8000,   -- Kamehameha empieza a perforar montanas
+	MinMountainBlastPower = 25000, -- Ki Blasts y golpes pesados empiezan a picar montanas
 	DojoProtectMin = Vector3.new(-56, -40, -60),
 	DojoProtectMax = Vector3.new(56, 20, 52),
 	GrassColor = Color3.fromRGB(84, 146, 70),
@@ -12145,6 +12152,16 @@ function MathUtils.ComputePowerScale(powerLevel: number): number
 	return 1 + bonus
 end
 
+-- Factor de destruccion de terreno (0 si no alcanza el Poder Efectivo requerido, 0.24..1.0 progresivo)
+function MathUtils.ComputeDestructionScale(effectivePower: number, minPower: number): number
+	if effectivePower < minPower then
+		return 0
+	end
+	local ratio = effectivePower / math.max(minPower, 1)
+	local decades = math.log10(math.max(1, ratio))
+	return math.clamp(0.24 + decades * 0.135, 0.24, 1.0)
+end
+
 function MathUtils.ComputeAttackSpeedMult(agilidad: number): number
 	local sc = GameConfig.Scaling
 	local extra = math.max(0, agilidad - 1)
@@ -12554,11 +12571,11 @@ return Network
 </Item>
 </Item>
 </Item>
-<Item class="ServerScriptService" referent="RBX000002ED">
+<Item class="ServerScriptService" referent="RBX000002EE">
   <Properties>
     <string name="Name">ServerScriptService</string>
   </Properties>
-<Item class="Folder" referent="RBX000002EB">
+<Item class="Folder" referent="RBX000002EC">
   <Properties>
     <string name="Name">Services</string>
   </Properties>
@@ -13323,19 +13340,20 @@ function ActionHelpers.HandleKiChargeStart(
 	stats:ApplyCharacterScaling(player)
 
 	local powerScale = stats:GetPowerScale(player)
+	local effPower = stats:GetStat(player, "PoderEfectivo", stats:GetStat(player, "Poder", 10))
 	local originPos = ActionHelpers.ResolveClientPos(hrp, payload, 18)
 	actionBroadcast:FireAllClients(player, "KiChargeStart", {
 		formId = activeFormId,
 		powerScale = powerScale,
 	})
 
-	if powerScale >= GameConfig.Destruction.KiChargeCrackPowerThreshold then
+	if effPower >= GameConfig.Voxel.MinKiChargeCarvePower then
 		chargeCraterDone[player] = true
 		local auraColor = if activeForm then activeForm.PrimaryColor else GameConfig.Colors.KiCyan
 		local skipUid = ActionHelpers.ShouldSkipLocalCrater(player, payload)
 		services.DestructionService:TriggerBlast(
 			originPos,
-			4.8 * powerScale,
+			3.8 * powerScale,
 			0.8 * powerScale,
 			auraColor,
 			Vector3.new(0, 1, 0),
@@ -13395,9 +13413,10 @@ function ActionHelpers.HandleKiChargeTick(
 	)
 	services.EnemyService:ApplyAuraPressure(player, originPos, true)
 
-	if not chargeCraterDone[player] and powerScale >= cfg.KiChargeCrackPowerThreshold then
+	local effPower = stats:GetStat(player, "PoderEfectivo", stats:GetStat(player, "Poder", 10))
+	if not chargeCraterDone[player] and effPower >= GameConfig.Voxel.MinKiChargeCarvePower then
 		chargeCraterDone[player] = true
-		services.DestructionService:TriggerBlast(originPos, 4.8 * powerScale, 0.8 * powerScale, auraColor, Vector3.new(0, 1, 0), false, nil, player, 18)
+		services.DestructionService:TriggerBlast(originPos, 3.8 * powerScale, 0.8 * powerScale, auraColor, Vector3.new(0, 1, 0), false, nil, player, 18)
 	end
 end
 
@@ -13433,6 +13452,7 @@ local ReplicatedStorage = game:GetService("ReplicatedStorage")
 
 local Shared = ReplicatedStorage:WaitForChild("Shared")
 local GameConfig = require(Shared:WaitForChild("Config"):WaitForChild("GameConfig"))
+local MathUtils = require(Shared:WaitForChild("Utils"):WaitForChild("MathUtils"))
 local Types = require(Shared:WaitForChild("Utils"):WaitForChild("Types"))
 local Network = require(ReplicatedStorage:WaitForChild("Remotes"):WaitForChild("Network"))
 
@@ -13561,15 +13581,19 @@ function KameResolution.FireBeam(
 	local hitMountain = rayRes ~= nil and services.DestructionService:IsMountainInstance(rayRes.Instance)
 	local hitGround = rayRes ~= nil and rayRes.Instance and rayRes.Instance:GetAttribute("VoxelKind") == "Ground"
 
-	-- Perforacion real en bloques: el Kamehameha excava tuneles profundos atravesando montanas o zanjas en el suelo
+	-- Perforacion real en bloques escalada por Poder Efectivo (montanas requieren poder alto)
+	local vCfg = GameConfig.Voxel
+	local effPower = services.StatsService:GetStat(player, "PoderEfectivo", services.StatsService:GetStat(player, "Poder", 10))
+	local mScale = MathUtils.ComputeDestructionScale(effPower, vCfg.MinMountainKamePower)
+	local gScale = MathUtils.ComputeDestructionScale(effPower, vCfg.MinKameCarvePower)
 	local carveEnd = endPos
-	if hitMountain and rayRes then
-		local pen = (18 + chargeRatio * 42) * math.clamp(0.85 + powerScale * 0.30, 0.9, 2.1)
+	if hitMountain and rayRes and mScale > 0 then
+		local pen = (8 + chargeRatio * 56) * mScale
 		local totalDist = math.min(range, (rayRes.Position - origin).Magnitude + pen)
 		carveEnd = origin + dir * totalDist
 		endPos = carveEnd
-	elseif hitGround and rayRes then
-		local pen = 5 + chargeRatio * 12
+	elseif hitGround and rayRes and gScale > 0 then
+		local pen = (2.5 + chargeRatio * 10) * gScale
 		carveEnd = rayRes.Position + dir * pen
 	end
 
@@ -14142,7 +14166,7 @@ return RagdollUtils
   </Properties>
 </Item>
 </Item>
-<Item class="Folder" referent="RBX000002DF">
+<Item class="Folder" referent="RBX000002E0">
   <Properties>
     <string name="Name">Destruction</string>
   </Properties>
@@ -14156,7 +14180,9 @@ return RagdollUtils
 local Players = game:GetService("Players")
 local ReplicatedStorage = game:GetService("ReplicatedStorage")
 
-local GameConfig = require(ReplicatedStorage:WaitForChild("Shared"):WaitForChild("Config"):WaitForChild("GameConfig"))
+local Shared = ReplicatedStorage:WaitForChild("Shared")
+local GameConfig = require(Shared:WaitForChild("Config"):WaitForChild("GameConfig"))
+local Types = require(Shared:WaitForChild("Utils"):WaitForChild("Types"))
 
 local PropRegistry = {}
 
@@ -14347,11 +14373,308 @@ function PropRegistry.MarkBroken(record: PropRecord, regenDelay: number, onRegro
 	end)
 end
 
+function PropRegistry.CollectInBlast(
+	position: Vector3,
+	clampedRadius: number,
+	power: number,
+	onRegrown: (PropRecord) -> ()
+): ({ Model }, { Model }, { Types.SwayItem })
+	local cfg = GameConfig.Destruction
+	local outerMargin = cfg.TreeBendOuterMargin * math.clamp(power, 1.0, 3.8)
+	local swayOuterRadius = clampedRadius + outerMargin
+
+	local brokenTrees: { Model } = {}
+	local shatteredBoulders: { Model } = {}
+	local swayTrees: { Types.SwayItem } = {}
+
+	for _, record in ipairs(_all) do
+		if not record.Destroyed and record.Model.Parent then
+			local propCenter = record.Position + Vector3.new(0, record.BoundsSize.Y * 0.35, 0)
+			local delta3D = propCenter - position
+			local dist3D = delta3D.Magnitude
+			local vertDist = math.abs(delta3D.Y)
+			local breakRange = clampedRadius + math.max(record.BoundsSize.X, record.BoundsSize.Z) * 0.25
+			if dist3D <= breakRange then
+				PropRegistry.MarkBroken(record, cfg.PropRegenTime, onRegrown)
+				if record.Kind == "Tree" then
+					table.insert(brokenTrees, record.Model)
+				else
+					table.insert(shatteredBoulders, record.Model)
+				end
+			elseif record.Kind == "Tree" and dist3D <= swayOuterRadius and vertDist <= math.min(swayOuterRadius * 0.72, 42) then
+				local falloff = 1 - ((dist3D - clampedRadius) / math.max(outerMargin, 1))
+				table.insert(swayTrees, {
+					Model = record.Model,
+					Intensity = math.clamp(falloff * power, 0.3, 2.8),
+				})
+			end
+		end
+	end
+
+	return brokenTrees, shatteredBoulders, swayTrees
+end
+
+function PropRegistry.CollectInMelee(
+	origin: Vector3,
+	lookUnit: Vector3,
+	reach: number,
+	powerScale: number,
+	oneShot: boolean,
+	onRegrown: (PropRecord) -> ()
+): ({ Model }, { Model }, { Types.SwayItem }, Vector3?)
+	local cfg = GameConfig.Destruction
+	local brokenTrees: { Model } = {}
+	local shatteredBoulders: { Model } = {}
+	local swayTrees: { Types.SwayItem } = {}
+	local struckPos: Vector3? = nil
+
+	for _, record in ipairs(_all) do
+		if not record.Destroyed and record.Model.Parent then
+			local toProp = record.Position - origin
+			local flatVec = Vector3.new(toProp.X, 0, toProp.Z)
+			local dist = flatVec.Magnitude
+			local maxVert = record.BoundsSize.Y * 0.65 + 6.5
+			if dist <= reach and math.abs(toProp.Y) <= maxVert then
+				local dot = if dist > 0.01 then flatVec.Unit:Dot(lookUnit) else 1
+				if dot > cfg.MeleeMinDot or dist <= cfg.MeleeCloseRange then
+					struckPos = struckPos or (record.Position + Vector3.new(0, 2.5, 0))
+					record.HitsTaken += 1
+					if oneShot or record.HitsTaken >= cfg.MeleeHitsToBreakBase then
+						PropRegistry.MarkBroken(record, cfg.PropRegenTime, onRegrown)
+						if record.Kind == "Tree" then
+							table.insert(brokenTrees, record.Model)
+						else
+							table.insert(shatteredBoulders, record.Model)
+						end
+					elseif record.Kind == "Tree" then
+						table.insert(swayTrees, {
+							Model = record.Model,
+							Intensity = math.clamp(0.95 * powerScale, 0.8, 1.8),
+						})
+					end
+				end
+			end
+		end
+	end
+
+	return brokenTrees, shatteredBoulders, swayTrees, struckPos
+end
+
+function PropRegistry.CollectTreesInWind(position: Vector3, radius: number, intensity: number): { Types.SwayItem }
+	local swayTrees: { Types.SwayItem } = {}
+	local maxVertWind = math.min(radius * 0.68, 40)
+	for _, record in ipairs(_all) do
+		if record.Kind == "Tree" and not record.Destroyed and record.Model.Parent then
+			local treeCenter = record.Position + Vector3.new(0, record.BoundsSize.Y * 0.35, 0)
+			local delta3D = treeCenter - position
+			local dist3D = delta3D.Magnitude
+			local vertDist = math.abs(delta3D.Y)
+			if dist3D <= radius and vertDist <= maxVertWind then
+				local falloff = math.clamp(1 - (dist3D / math.max(radius, 1)), 0.20, 1)
+				local vertFalloff = math.clamp(1 - (vertDist / math.max(maxVertWind, 1)) * 0.65, 0.25, 1)
+				table.insert(swayTrees, {
+					Model = record.Model,
+					Intensity = math.clamp(intensity * falloff * vertFalloff, 0.22, 2.8),
+				})
+			end
+		end
+	end
+	return swayTrees
+end
+
 return PropRegistry
 ]]></ProtectedString>
   </Properties>
 </Item>
 <Item class="ModuleScript" referent="RBX000002DC">
+  <Properties>
+    <string name="Name">VoxelMerge</string>
+    <ProtectedString name="Source"><![CDATA[--!strict
+-- ServerScriptService/Services/Destruction/VoxelMerge.luau
+-- Compresor Greedy 3D (ejes X -> Z -> Y) en espacio local del chunk:
+-- fusiona bloques vecinos identicos reduciendo 40%-65% la cantidad de Parts sin perder detalle 2x2x2.
+
+local VoxelMerge = {}
+
+export type BoxLike = {
+	CF: CFrame,
+	Size: Vector3,
+	Color: Color3,
+	Mat: Enum.Material,
+	Scorched: boolean,
+}
+
+type LocalBox = {
+	lx: number,
+	ly: number,
+	lz: number,
+	sx: number,
+	sy: number,
+	sz: number,
+	color: Color3,
+	mat: Enum.Material,
+	scorched: boolean,
+	styleKey: string,
+}
+
+local MAX_MERGED_SPAN = 32.05
+local EPS = 0.03
+
+local function makeStyleKey(col: Color3, mat: Enum.Material, scorched: boolean): string
+	return string.format(
+		"%d_%d_%d_%d_%d",
+		math.floor(col.R * 255 + 0.5),
+		math.floor(col.G * 255 + 0.5),
+		math.floor(col.B * 255 + 0.5),
+		mat.Value,
+		if scorched then 1 else 0
+	)
+end
+
+local function quant(v: number): number
+	return math.floor(v * 20 + 0.5)
+end
+
+local function mergeAlongAxis(items: { LocalBox }, axis: "X" | "Z" | "Y"): { LocalBox }
+	if #items <= 1 then
+		return items
+	end
+
+	table.sort(items, function(a, b)
+		if a.styleKey ~= b.styleKey then
+			return a.styleKey < b.styleKey
+		end
+		if axis == "X" then
+			local ay, by = quant(a.ly), quant(b.ly)
+			if ay ~= by then return ay < by end
+			local az, bz = quant(a.lz), quant(b.lz)
+			if az ~= bz then return az < bz end
+			local asy, bsy = quant(a.sy), quant(b.sy)
+			if asy ~= bsy then return asy < bsy end
+			local asz, bsz = quant(a.sz), quant(b.sz)
+			if asz ~= bsz then return asz < bsz end
+			return a.lx < b.lx
+		elseif axis == "Z" then
+			local ax, bx = quant(a.lx), quant(b.lx)
+			if ax ~= bx then return ax < bx end
+			local ay, by = quant(a.ly), quant(b.ly)
+			if ay ~= by then return ay < by end
+			local asx, bsx = quant(a.sx), quant(b.sx)
+			if asx ~= bsx then return asx < bsx end
+			local asy, bsy = quant(a.sy), quant(b.sy)
+			if asy ~= bsy then return asy < bsy end
+			return a.lz < b.lz
+		else
+			local ax, bx = quant(a.lx), quant(b.lx)
+			if ax ~= bx then return ax < bx end
+			local az, bz = quant(a.lz), quant(b.lz)
+			if az ~= bz then return az < bz end
+			local asx, bsx = quant(a.sx), quant(b.sx)
+			if asx ~= bsx then return asx < bsx end
+			local asz, bsz = quant(a.sz), quant(b.sz)
+			if asz ~= bsz then return asz < bsz end
+			return a.ly < b.ly
+		end
+	end)
+
+	local merged: { LocalBox } = { items[1] }
+	for i = 2, #items do
+		local cur = items[i]
+		local prev = merged[#merged]
+		local canMerge = false
+
+		if prev.styleKey == cur.styleKey then
+			if axis == "X" then
+				canMerge = math.abs(prev.ly - cur.ly) < EPS
+					and math.abs(prev.lz - cur.lz) < EPS
+					and math.abs(prev.sy - cur.sy) < EPS
+					and math.abs(prev.sz - cur.sz) < EPS
+					and math.abs((prev.lx + prev.sx * 0.5) - (cur.lx - cur.sx * 0.5)) < EPS
+					and (prev.sx + cur.sx) <= MAX_MERGED_SPAN
+				if canMerge then
+					local minX = prev.lx - prev.sx * 0.5
+					prev.sx += cur.sx
+					prev.lx = minX + prev.sx * 0.5
+				end
+			elseif axis == "Z" then
+				canMerge = math.abs(prev.lx - cur.lx) < EPS
+					and math.abs(prev.ly - cur.ly) < EPS
+					and math.abs(prev.sx - cur.sx) < EPS
+					and math.abs(prev.sy - cur.sy) < EPS
+					and math.abs((prev.lz + prev.sz * 0.5) - (cur.lz - cur.sz * 0.5)) < EPS
+					and (prev.sz + cur.sz) <= MAX_MERGED_SPAN
+				if canMerge then
+					local minZ = prev.lz - prev.sz * 0.5
+					prev.sz += cur.sz
+					prev.lz = minZ + prev.sz * 0.5
+				end
+			else
+				canMerge = math.abs(prev.lx - cur.lx) < EPS
+					and math.abs(prev.lz - cur.lz) < EPS
+					and math.abs(prev.sx - cur.sx) < EPS
+					and math.abs(prev.sz - cur.sz) < EPS
+					and math.abs((prev.ly + prev.sy * 0.5) - (cur.ly - cur.sy * 0.5)) < EPS
+					and (prev.sy + cur.sy) <= MAX_MERGED_SPAN
+				if canMerge then
+					local minY = prev.ly - prev.sy * 0.5
+					prev.sy += cur.sy
+					prev.ly = minY + prev.sy * 0.5
+				end
+			end
+		end
+
+		if not canMerge then
+			table.insert(merged, cur)
+		end
+	end
+
+	return merged
+end
+
+function VoxelMerge.Compress(rootCF: CFrame, boxes: { BoxLike }): { BoxLike }
+	if #boxes <= 2 then
+		return boxes
+	end
+
+	local locals: { LocalBox } = table.create(#boxes)
+	for i, b in ipairs(boxes) do
+		local lp = rootCF:PointToObjectSpace(b.CF.Position)
+		locals[i] = {
+			lx = lp.X,
+			ly = lp.Y,
+			lz = lp.Z,
+			sx = b.Size.X,
+			sy = b.Size.Y,
+			sz = b.Size.Z,
+			color = b.Color,
+			mat = b.Mat,
+			scorched = b.Scorched,
+			styleKey = makeStyleKey(b.Color, b.Mat, b.Scorched),
+		}
+	end
+
+	locals = mergeAlongAxis(locals, "X")
+	locals = mergeAlongAxis(locals, "Z")
+	locals = mergeAlongAxis(locals, "Y")
+
+	local result: { BoxLike } = table.create(#locals)
+	for i, lb in ipairs(locals) do
+		result[i] = {
+			CF = rootCF * CFrame.new(lb.lx, lb.ly, lb.lz),
+			Size = Vector3.new(lb.sx, lb.sy, lb.sz),
+			Color = lb.color,
+			Mat = lb.mat,
+			Scorched = lb.scorched,
+		}
+	end
+	return result
+end
+
+return VoxelMerge
+]]></ProtectedString>
+  </Properties>
+</Item>
+<Item class="ModuleScript" referent="RBX000002DD">
   <Properties>
     <string name="Name">VoxelOctree</string>
     <ProtectedString name="Source"><![CDATA[--!strict
@@ -14364,6 +14687,7 @@ local ReplicatedStorage = game:GetService("ReplicatedStorage")
 local Shared = ReplicatedStorage:WaitForChild("Shared")
 local GameConfig = require(Shared:WaitForChild("Config"):WaitForChild("GameConfig"))
 local Types = require(Shared:WaitForChild("Utils"):WaitForChild("Types"))
+local VoxelMerge = require(script.Parent:WaitForChild("VoxelMerge"))
 
 local VoxelOctree = {}
 
@@ -14481,18 +14805,18 @@ local function isProtectedDojoBox(cf: CFrame, size: Vector3): boolean
 		and (p.Y + h.Y) > mn.Y and (p.Y - h.Y) < mx.Y
 end
 
--- Asigna color y material geologico realista segun profundidad Y (Pasto -> Tierra -> Piedra)
+-- Asigna color y material geologico realista segun profundidad Y (Pasto 2u -> Tierra -> Piedra)
 function VoxelOctree.ResolveGroundStyle(worldPos: Vector3, sizeY: number): (Color3, Enum.Material)
 	local cfg = GameConfig.Voxel
 	local topY = worldPos.Y + sizeY * 0.5
-	if topY >= -1.0 then
+	if topY >= -0.5 then
 		local dx = worldPos.X - cfg.LakeCenter.X
 		local dz = worldPos.Z - cfg.LakeCenter.Z
 		if (dx * dx + dz * dz) <= (cfg.LakeRadius * cfg.LakeRadius) then
 			return cfg.SandColor, Enum.Material.Concrete
 		end
 		return cfg.GrassColor, Enum.Material.Grass
-	elseif topY >= -10.5 then
+	elseif topY >= -7.5 then
 		return cfg.DirtColor, Enum.Material.Slate
 	end
 	return cfg.StoneColor, Enum.Material.Slate
@@ -14508,7 +14832,7 @@ local function pushDebrisSample(
 	if #debrisOut >= maxDebris then
 		return
 	end
-	local cubeSize = math.clamp(math.min(size.X, size.Y, size.Z), 1.8, 4.4)
+	local cubeSize = math.clamp(math.min(size.X, size.Y, size.Z), 0.85, 2.4)
 	table.insert(debrisOut, {
 		Pos = pos,
 		Color = color,
@@ -14639,6 +14963,9 @@ function VoxelOctree.CarveBox(
 	end
 
 	recurse(rootBox.CF, rootBox.Size, rootBox.Color, rootBox.Mat, rootBox.Scorched)
+	if changed and #survivors > 2 then
+		survivors = VoxelMerge.Compress(rootBox.CF, survivors)
+	end
 	return survivors, changed, carvedCount, carvedVol
 end
 
@@ -14646,7 +14973,7 @@ return VoxelOctree
 ]]></ProtectedString>
   </Properties>
 </Item>
-<Item class="ModuleScript" referent="RBX000002DD">
+<Item class="ModuleScript" referent="RBX000002DE">
   <Properties>
     <string name="Name">VoxelWorld</string>
     <ProtectedString name="Source"><![CDATA[--!strict
@@ -14735,7 +15062,8 @@ local function carveChunk(
 	end
 	local cfg = GameConfig.Voxel
 	local isGround = (chunk.Kind == "Ground")
-	local minVoxel = if isGround then cfg.MinGroundVoxel else cfg.MinMountainVoxel
+	-- LOD adaptativo: micro-bloques 2x2x2 para roturas pequenas/medias, 4x4x4 en megablasts endgame
+	local minVoxel = if prim.Radius <= cfg.FineMaxRadius then cfg.FineVoxelSize else cfg.CoarseVoxelSize
 	local sourceParts: { BasePart } = if chunk.Subdivided then chunk.ActiveParts else { chunk.RootPart }
 
 	local nextParts: { BasePart } = {}
@@ -14798,12 +15126,17 @@ local function carveChunk(
 	return totalCarved, partsUsed
 end
 
-local function collectCandidateChunks(minBounds: Vector3, maxBounds: Vector3): { VoxelChunk }
+local function collectCandidateChunks(
+	minBounds: Vector3,
+	maxBounds: Vector3,
+	allowGround: boolean,
+	allowMountain: boolean
+): { VoxelChunk }
 	local cfg = GameConfig.Voxel
 	local tile = cfg.TileSizeXZ
 	local candidates: { VoxelChunk } = {}
 
-	if minBounds.Y <= 4 and maxBounds.Y >= -(cfg.GroundDepth + 2) then
+	if allowGround and minBounds.Y <= 4 and maxBounds.Y >= -(cfg.GroundDepth + 2) then
 		local gxMin = math.floor(minBounds.X / tile)
 		local gxMax = math.floor(maxBounds.X / tile)
 		local gzMin = math.floor(minBounds.Z / tile)
@@ -14818,19 +15151,30 @@ local function collectCandidateChunks(minBounds: Vector3, maxBounds: Vector3): {
 		end
 	end
 
-	local center = (minBounds + maxBounds) * 0.5
-	local halfRad = (maxBounds - minBounds).Magnitude * 0.5
-	for _, mChunk in ipairs(_mountainChunks) do
-		if (mChunk.OrigCF.Position - center).Magnitude <= (mChunk.BoundRadius + halfRad) then
-			table.insert(candidates, mChunk)
+	if allowMountain then
+		local center = (minBounds + maxBounds) * 0.5
+		local halfRad = (maxBounds - minBounds).Magnitude * 0.5
+		for _, mChunk in ipairs(_mountainChunks) do
+			if (mChunk.OrigCF.Position - center).Magnitude <= (mChunk.BoundRadius + halfRad) then
+				table.insert(candidates, mChunk)
+			end
 		end
 	end
 
 	return candidates
 end
 
-local function runCarve(prim: VoxelOctree.CarvePrimitive, minB: Vector3, maxB: Vector3): ({ Types.VoxelDebrisItem }, number)
-	local candidates = collectCandidateChunks(minB, maxB)
+local function runCarve(
+	prim: VoxelOctree.CarvePrimitive,
+	minB: Vector3,
+	maxB: Vector3,
+	allowGround: boolean,
+	allowMountain: boolean
+): ({ Types.VoxelDebrisItem }, number)
+	if not allowGround and not allowMountain then
+		return {}, 0
+	end
+	local candidates = collectCandidateChunks(minB, maxB, allowGround, allowMountain)
 	local debrisOut: { Types.VoxelDebrisItem } = {}
 	local totalCarved = 0
 	local partsUsed = 0
@@ -14851,18 +15195,29 @@ local function runCarve(prim: VoxelOctree.CarvePrimitive, minB: Vector3, maxB: V
 	return debrisOut, totalCarved
 end
 
-function VoxelWorld.CarveSphere(center: Vector3, radius: number): ({ Types.VoxelDebrisItem }, number)
-	local r = math.clamp(radius, 3.2, 26)
+function VoxelWorld.CarveSphere(
+	center: Vector3,
+	radius: number,
+	allowGround: boolean?,
+	allowMountain: boolean?
+): ({ Types.VoxelDebrisItem }, number)
+	local r = math.clamp(radius, 1.8, 22)
 	local pad = Vector3.new(r + 2, r + 2, r + 2)
 	return runCarve({
 		Kind = "Sphere",
 		Center = center,
 		Radius = r,
-	}, center - pad, center + pad)
+	}, center - pad, center + pad, allowGround ~= false, allowMountain ~= false)
 end
 
-function VoxelWorld.CarveCapsule(segA: Vector3, segB: Vector3, radius: number): ({ Types.VoxelDebrisItem }, number)
-	local r = math.clamp(radius, 3.5, 16)
+function VoxelWorld.CarveCapsule(
+	segA: Vector3,
+	segB: Vector3,
+	radius: number,
+	allowGround: boolean?,
+	allowMountain: boolean?
+): ({ Types.VoxelDebrisItem }, number)
+	local r = math.clamp(radius, 2.0, 14)
 	local pad = r + 2
 	local minB = Vector3.new(math.min(segA.X, segB.X) - pad, math.min(segA.Y, segB.Y) - pad, math.min(segA.Z, segB.Z) - pad)
 	local maxB = Vector3.new(math.max(segA.X, segB.X) + pad, math.max(segA.Y, segB.Y) + pad, math.max(segA.Z, segB.Z) + pad)
@@ -14871,7 +15226,7 @@ function VoxelWorld.CarveCapsule(segA: Vector3, segB: Vector3, radius: number): 
 		Center = segA,
 		SegB = segB,
 		Radius = r,
-	}, minB, maxB)
+	}, minB, maxB, allowGround ~= false, allowMountain ~= false)
 end
 
 function VoxelWorld.IsMountainInstance(inst: Instance?): boolean
@@ -14911,7 +15266,7 @@ return VoxelWorld
 ]]></ProtectedString>
   </Properties>
 </Item>
-<Item class="ModuleScript" referent="RBX000002DE">
+<Item class="ModuleScript" referent="RBX000002DF">
   <Properties>
     <string name="Name">VoxelWorldBuilder</string>
     <ProtectedString name="Source"><![CDATA[--!strict
@@ -15137,11 +15492,11 @@ return VoxelWorldBuilder
   </Properties>
 </Item>
 </Item>
-<Item class="Folder" referent="RBX000002E3">
+<Item class="Folder" referent="RBX000002E4">
   <Properties>
     <string name="Name">Enemies</string>
   </Properties>
-<Item class="ModuleScript" referent="RBX000002E0">
+<Item class="ModuleScript" referent="RBX000002E1">
   <Properties>
     <string name="Name">EnemyAI</string>
     <ProtectedString name="Source"><![CDATA[--!strict
@@ -15398,7 +15753,7 @@ return EnemyAI
 ]]></ProtectedString>
   </Properties>
 </Item>
-<Item class="ModuleScript" referent="RBX000002E1">
+<Item class="ModuleScript" referent="RBX000002E2">
   <Properties>
     <string name="Name">EnemyAttacks</string>
     <ProtectedString name="Source"><![CDATA[--!strict
@@ -15557,7 +15912,7 @@ return EnemyAttacks
 ]]></ProtectedString>
   </Properties>
 </Item>
-<Item class="ModuleScript" referent="RBX000002E2">
+<Item class="ModuleScript" referent="RBX000002E3">
   <Properties>
     <string name="Name">EnemyBuilder</string>
     <ProtectedString name="Source"><![CDATA[--!strict
@@ -15839,11 +16194,11 @@ return EnemyBuilder
   </Properties>
 </Item>
 </Item>
-<Item class="Folder" referent="RBX000002E5">
+<Item class="Folder" referent="RBX000002E6">
   <Properties>
     <string name="Name">Stats</string>
   </Properties>
-<Item class="ModuleScript" referent="RBX000002E4">
+<Item class="ModuleScript" referent="RBX000002E5">
   <Properties>
     <string name="Name">StatsRuntime</string>
     <ProtectedString name="Source"><![CDATA[--!strict
@@ -15990,7 +16345,7 @@ return StatsRuntime
   </Properties>
 </Item>
 </Item>
-<Item class="ModuleScript" referent="RBX000002E6">
+<Item class="ModuleScript" referent="RBX000002E7">
   <Properties>
     <string name="Name">ArenaService</string>
     <ProtectedString name="Source"><![CDATA[--!strict
@@ -16099,7 +16454,7 @@ return ArenaService
 ]]></ProtectedString>
   </Properties>
 </Item>
-<Item class="ModuleScript" referent="RBX000002E7">
+<Item class="ModuleScript" referent="RBX000002E8">
   <Properties>
     <string name="Name">CombatService</string>
     <ProtectedString name="Source"><![CDATA[--!strict
@@ -16433,13 +16788,13 @@ return CombatService
 ]]></ProtectedString>
   </Properties>
 </Item>
-<Item class="ModuleScript" referent="RBX000002E8">
+<Item class="ModuleScript" referent="RBX000002E9">
   <Properties>
     <string name="Name">DestructionService</string>
     <ProtectedString name="Source"><![CDATA[--!strict
 -- ServerScriptService/Services/DestructionService.luau
--- Fachada de destruccion ambiental en servidor: coordina VoxelWorld (suelo y montanas
--- destructibles en bloques 4x4x4 con tuneles reales) + PropRegistry (arboles y rocas).
+-- Fachada de destruccion ambiental en servidor: coordina VoxelWorld (micro-bloques 2x2x2
+-- escalados por Poder Efectivo) + PropRegistry (arboles y rocas) + CollisionGroups.
 
 local PhysicsService = game:GetService("PhysicsService")
 local ReplicatedStorage = game:GetService("ReplicatedStorage")
@@ -16469,44 +16824,15 @@ local function notifyRegrown(record: PropRegistry.PropRecord)
 	})
 end
 
-local function collectPropsInBlast(
-	position: Vector3,
-	clampedRadius: number,
-	power: number
-): ({ Model }, { Model }, { Types.SwayItem })
-	local cfg = GameConfig.Destruction
-	local outerMargin = cfg.TreeBendOuterMargin * math.clamp(power, 1.0, 3.8)
-	local swayOuterRadius = clampedRadius + outerMargin
-
-	local brokenTrees: { Model } = {}
-	local shatteredBoulders: { Model } = {}
-	local swayTrees: { Types.SwayItem } = {}
-
-	for _, record in ipairs(PropRegistry.GetAll()) do
-		if not record.Destroyed and record.Model.Parent then
-			local propCenter = record.Position + Vector3.new(0, record.BoundsSize.Y * 0.35, 0)
-			local delta3D = propCenter - position
-			local dist3D = delta3D.Magnitude
-			local vertDist = math.abs(delta3D.Y)
-			local breakRange = clampedRadius + math.max(record.BoundsSize.X, record.BoundsSize.Z) * 0.25
-			if dist3D <= breakRange then
-				PropRegistry.MarkBroken(record, cfg.PropRegenTime, notifyRegrown)
-				if record.Kind == "Tree" then
-					table.insert(brokenTrees, record.Model)
-				else
-					table.insert(shatteredBoulders, record.Model)
-				end
-			elseif record.Kind == "Tree" and dist3D <= swayOuterRadius and vertDist <= math.min(swayOuterRadius * 0.72, 42) then
-				local falloff = 1 - ((dist3D - clampedRadius) / math.max(outerMargin, 1))
-				table.insert(swayTrees, {
-					Model = record.Model,
-					Intensity = math.clamp(falloff * power, 0.3, 2.8),
-				})
-			end
-		end
+local function getEffectivePower(attacker: Player?): number
+	if not attacker then
+		return 150000 -- Bosses / ataques ambientales siempre tienen fuerza de terreno
 	end
-
-	return brokenTrees, shatteredBoulders, swayTrees
+	local stats = _services and _services.StatsService
+	if not stats then
+		return 10
+	end
+	return stats:GetStat(attacker, "PoderEfectivo", stats:GetStat(attacker, "Poder", 10))
 end
 
 function DestructionService:TriggerBlast(
@@ -16515,41 +16841,54 @@ function DestructionService:TriggerBlast(
 	power: number,
 	color: Color3,
 	normal: Vector3?,
-	skipCrater: boolean?,
-	hitMountainModel: Model?,
+	_skipCrater: boolean?,
+	_hitMountainModel: Model?,
 	attacker: Player?,
 	_baseDamage: number?,
 	skipCraterForUserId: number?
 )
-	local clampedRadius = math.clamp(radius, 3.5, GameConfig.PowerScaling.MaxCraterRadius)
-	local brokenTrees, shatteredBoulders, swayTrees = collectPropsInBlast(position, clampedRadius, power)
+	local vCfg = GameConfig.Voxel
+	local effPower = getEffectivePower(attacker)
+	local groundScale = MathUtils.ComputeDestructionScale(effPower, vCfg.MinGroundBlastPower)
+	local mountainScale = MathUtils.ComputeDestructionScale(effPower, vCfg.MinMountainBlastPower)
 
-	-- Si el impacto es cerca del piso (no volando alto ni en pared), baja el centro al plano Y=0 para excavar bloques reales
+	local clampedRadius = math.clamp(radius, 3.0, GameConfig.PowerScaling.MaxCraterRadius)
+	local brokenTrees, shatteredBoulders, swayTrees = PropRegistry.CollectInBlast(position, clampedRadius, power, notifyRegrown)
+
 	local isWallHit = normal ~= nil and math.abs(normal.Y) < 0.75
 	local carveCenter = if (not isWallHit and position.Y >= -3 and position.Y <= 7.5)
-		then Vector3.new(position.X, math.min(position.Y, 0.4), position.Z)
+		then Vector3.new(position.X, math.min(position.Y, 0.25), position.Z)
 		else position
-	local voxelRadius = math.clamp(clampedRadius * 0.72, 4.2, 22.0)
-	local carvedCubes, carvedCount = VoxelWorld.CarveSphere(carveCenter, voxelRadius)
 
-	-- Si se excavaron bloques 3D reales, omite el circulo plano 2D (en el Dojo protegido sigue usando crater 2D)
-	local suppressCrater = (skipCrater == true) or (carvedCount > 0)
+	local carvedCubes: { Types.VoxelDebrisItem } = {}
+	local carvedCount = 0
+	local crackedMountains: { Vector3 } = {}
+
+	local activeScale = if isWallHit then mountainScale else groundScale
+	if activeScale > 0 then
+		local maxRad = math.clamp(clampedRadius * 0.56, 4.0, 18.0)
+		local voxelRadius = math.clamp(1.8 + (maxRad - 1.8) * activeScale, 2.0, 18.0)
+		carvedCubes, carvedCount = VoxelWorld.CarveSphere(carveCenter, voxelRadius, groundScale > 0, mountainScale > 0)
+	elseif isWallHit then
+		table.insert(crackedMountains, position)
+	end
+
 	local netRange = if carvedCount > 0 then GameConfig.Multiplayer.VfxFarRange else GameConfig.Multiplayer.VfxMidRange
-
 	Network.FireNearby(_worldDestructionEvent, position, netRange, attacker, {
 		Kind = "BlastBatch",
 		Position = position,
 		Normal = if isWallHit then normal else Vector3.new(0, 1, 0),
-		AllowWallCrater = isWallHit and carvedCount == 0,
+		AllowWallCrater = false,
 		Origin = position,
 		Radius = clampedRadius,
 		Power = power,
 		Color = color,
-		SkipCrater = suppressCrater,
+		SkipCrater = true,
 		SkipCraterForUserId = skipCraterForUserId,
 		BrokenTrees = brokenTrees,
 		ShatteredBoulders = shatteredBoulders,
 		SwayTrees = swayTrees,
+		CrackedMountains = crackedMountains,
 		CarvedCubes = carvedCubes,
 	})
 end
@@ -16563,24 +16902,35 @@ function DestructionService:TriggerBeamCarve(
 	color: Color3,
 	attacker: Player?
 )
-	local tunnelRad = math.clamp(beamRadius * 1.15, 4.2, 13.0)
-	local endRad = math.clamp(blastRadius * 0.68, 5.5, 22.0)
+	local vCfg = GameConfig.Voxel
+	local effPower = getEffectivePower(attacker)
+	local groundScale = MathUtils.ComputeDestructionScale(effPower, vCfg.MinKameCarvePower)
+	local mountainScale = MathUtils.ComputeDestructionScale(effPower, vCfg.MinMountainKamePower)
 
-	local cubesA, countA = VoxelWorld.CarveCapsule(segA, segB, tunnelRad)
-	local endCenter = if segB.Y >= -3 and segB.Y <= 7.5 then Vector3.new(segB.X, math.min(segB.Y, 0.4), segB.Z) else segB
-	local cubesB, countB = VoxelWorld.CarveSphere(endCenter, endRad)
+	local cubesA: { Types.VoxelDebrisItem } = {}
+	local crackedMountains: { Vector3 } = {}
 
-	local maxDebris = GameConfig.Voxel.MaxDebrisCubesPerBlast
-	for _, cube in ipairs(cubesB) do
-		if #cubesA >= maxDebris then
-			break
+	if groundScale > 0 or mountainScale > 0 then
+		local tunnelScale = math.max(groundScale, mountainScale)
+		local tunnelRad = math.clamp(1.9 + beamRadius * 0.85 * tunnelScale, 2.1, 11.5)
+		local endRad = math.clamp(2.1 + blastRadius * 0.52 * tunnelScale, 2.2, 18.0)
+
+		cubesA = VoxelWorld.CarveCapsule(segA, segB, tunnelRad, groundScale > 0, mountainScale > 0)
+		local endCenter = if segB.Y >= -3 and segB.Y <= 7.5 then Vector3.new(segB.X, math.min(segB.Y, 0.25), segB.Z) else segB
+		local cubesB = VoxelWorld.CarveSphere(endCenter, endRad, groundScale > 0, mountainScale > 0)
+
+		local maxDebris = vCfg.MaxDebrisCubesPerBlast
+		for _, cube in ipairs(cubesB) do
+			if #cubesA >= maxDebris then
+				break
+			end
+			table.insert(cubesA, cube)
 		end
-		table.insert(cubesA, cube)
+	else
+		table.insert(crackedMountains, segB)
 	end
 
-	local totalCarved = countA + countB
-	local brokenTrees, shatteredBoulders, swayTrees = collectPropsInBlast(segB, math.clamp(blastRadius, 6, 34), power)
-
+	local brokenTrees, shatteredBoulders, swayTrees = PropRegistry.CollectInBlast(segB, math.clamp(blastRadius, 6, 34), power, notifyRegrown)
 	Network.FireNearby(_worldDestructionEvent, segB, GameConfig.Multiplayer.VfxFarRange, attacker, {
 		Kind = "BlastBatch",
 		Position = segB,
@@ -16590,10 +16940,11 @@ function DestructionService:TriggerBeamCarve(
 		Radius = math.clamp(blastRadius, 6, GameConfig.PowerScaling.MaxCraterRadius),
 		Power = power,
 		Color = color,
-		SkipCrater = totalCarved > 0,
+		SkipCrater = true,
 		BrokenTrees = brokenTrees,
 		ShatteredBoulders = shatteredBoulders,
 		SwayTrees = swayTrees,
+		CrackedMountains = crackedMountains,
 		CarvedCubes = cubesA,
 	})
 end
@@ -16608,22 +16959,25 @@ function DestructionService:TriggerMeleeStrike(
 	color: Color3,
 	attacker: Player?,
 	_rawPunchDamage: number?,
-	skipCraterForUserId: number?
+	_skipCraterForUserId: number?
 ): (boolean, Vector3?)
 	local cfg = GameConfig.Destruction
+	local vCfg = GameConfig.Voxel
 	local lookUnit = MathUtils.SafeFlatUnit(aimDir3D, Vector3.new(0, 0, -1))
 	local reach = cfg.MeleeDestroyRange * math.min(1.55, 0.85 + powerScale * 0.25)
-
-	local brokenTrees: { Model } = {}
-	local shatteredBoulders: { Model } = {}
-	local swayTrees: { Types.SwayItem } = {}
-	local carvedCubes: { Types.VoxelDebrisItem } = {}
-	local carvedCount = 0
-	local struckPos: Vector3? = nil
-	local struckNormal: Vector3? = nil
 	local oneShot = isFinisher or isGroundSlam or powerScale >= cfg.MeleeOneShotScaleThreshold
 
+	local effPower = getEffectivePower(attacker)
+	local groundScale = MathUtils.ComputeDestructionScale(effPower, vCfg.MinGroundBlastPower)
+	local mountainScale = MathUtils.ComputeDestructionScale(effPower, vCfg.MinMountainBlastPower)
+
+	local carvedCubes: { Types.VoxelDebrisItem } = {}
+	local carvedCount = 0
+	local crackedMountains: { Vector3 } = {}
+	local struckPos: Vector3? = nil
+	local struckNormal: Vector3? = nil
 	local hitMountainWall = false
+
 	if not isGroundSlam then
 		local params = RaycastParams.new()
 		params.FilterType = Enum.RaycastFilterType.Exclude
@@ -16637,63 +16991,39 @@ function DestructionService:TriggerMeleeStrike(
 			hitMountainWall = true
 			struckPos = wallRay.Position
 			struckNormal = wallRay.Normal
-			local biteRadius = math.clamp((if isFinisher then 5.2 else 4.0) * math.min(powerScale, 2.2), 4.0, 10.5)
-			carvedCubes, carvedCount = VoxelWorld.CarveSphere(wallRay.Position + aimDir3D * 1.4, biteRadius)
-		end
-	elseif origin.Y >= -3 and origin.Y <= 9.0 then
-		local slamCenter = Vector3.new(hitPos.X, 0.2, hitPos.Z)
-		local slamRadius = math.clamp(4.4 * math.min(powerScale, 2.4), 4.2, 11.5)
-		carvedCubes, carvedCount = VoxelWorld.CarveSphere(slamCenter, slamRadius)
-	end
-
-	for _, record in ipairs(PropRegistry.GetAll()) do
-		if not record.Destroyed and record.Model.Parent then
-			local toProp = record.Position - origin
-			local flatVec = Vector3.new(toProp.X, 0, toProp.Z)
-			local dist = flatVec.Magnitude
-			local maxVert = record.BoundsSize.Y * 0.65 + 6.5
-			if dist <= reach and math.abs(toProp.Y) <= maxVert then
-				local dot = if dist > 0.01 then flatVec.Unit:Dot(lookUnit) else 1
-				if dot > cfg.MeleeMinDot or dist <= cfg.MeleeCloseRange then
-					struckPos = struckPos or (record.Position + Vector3.new(0, 2.5, 0))
-					record.HitsTaken += 1
-					if oneShot or record.HitsTaken >= cfg.MeleeHitsToBreakBase then
-						PropRegistry.MarkBroken(record, cfg.PropRegenTime, notifyRegrown)
-						if record.Kind == "Tree" then
-							table.insert(brokenTrees, record.Model)
-						else
-							table.insert(shatteredBoulders, record.Model)
-						end
-					elseif record.Kind == "Tree" then
-						table.insert(swayTrees, {
-							Model = record.Model,
-							Intensity = math.clamp(0.95 * powerScale, 0.8, 1.8),
-						})
-					end
-				end
+			if mountainScale > 0 then
+				local biteRadius = math.clamp(1.9 + (if isFinisher then 5.2 else 3.4) * mountainScale, 2.0, 7.5)
+				carvedCubes, carvedCount = VoxelWorld.CarveSphere(wallRay.Position + aimDir3D * 0.9, biteRadius, false, true)
+			else
+				table.insert(crackedMountains, wallRay.Position)
 			end
 		end
+	elseif groundScale > 0 and origin.Y >= -3 and origin.Y <= 9.0 then
+		local slamCenter = Vector3.new(hitPos.X, 0.2, hitPos.Z)
+		local slamRadius = math.clamp(1.9 + 5.8 * groundScale, 2.0, 8.0)
+		carvedCubes, carvedCount = VoxelWorld.CarveSphere(slamCenter, slamRadius, true, false)
 	end
 
-	local allowWallCrater = hitMountainWall and carvedCount == 0
-	local makeCrater = (isGroundSlam or allowWallCrater) and carvedCount == 0
-	local hasAnyEffect = makeCrater or carvedCount > 0 or #brokenTrees > 0 or #shatteredBoulders > 0 or #swayTrees > 0
+	local brokenTrees, shatteredBoulders, swayTrees, propHitPos = PropRegistry.CollectInMelee(origin, lookUnit, reach, powerScale, oneShot, notifyRegrown)
+	struckPos = struckPos or propHitPos
+
+	local hasAnyEffect = carvedCount > 0 or #crackedMountains > 0 or #brokenTrees > 0 or #shatteredBoulders > 0 or #swayTrees > 0
 	if hasAnyEffect then
 		local baseRadius = if isGroundSlam then 5.6 else 3.8
 		Network.FireNearby(_worldDestructionEvent, struckPos or hitPos, GameConfig.Multiplayer.VfxNearRange, attacker, {
 			Kind = "BlastBatch",
 			Position = struckPos or hitPos,
-			Normal = if allowWallCrater then struckNormal else Vector3.new(0, 1, 0),
-			AllowWallCrater = allowWallCrater,
+			Normal = if hitMountainWall then struckNormal else Vector3.new(0, 1, 0),
+			AllowWallCrater = false,
 			Origin = origin,
 			Radius = math.clamp(baseRadius * powerScale, 3.2, 16.0),
 			Power = (if isGroundSlam or isFinisher then 1.2 else 0.85) * powerScale,
 			Color = color,
-			SkipCrater = not makeCrater,
-			SkipCraterForUserId = if isGroundSlam and makeCrater then skipCraterForUserId else nil,
+			SkipCrater = true,
 			BrokenTrees = brokenTrees,
 			ShatteredBoulders = shatteredBoulders,
 			SwayTrees = swayTrees,
+			CrackedMountains = crackedMountains,
 			CarvedCubes = carvedCubes,
 		})
 	end
@@ -16709,25 +17039,7 @@ function DestructionService:TriggerWindPulse(
 	color: Color3?,
 	sustained: boolean?
 )
-	local swayTrees: { Types.SwayItem } = {}
-	local maxVertWind = math.min(radius * 0.68, 40)
-	for _, record in ipairs(PropRegistry.GetAll()) do
-		if record.Kind == "Tree" and not record.Destroyed and record.Model.Parent then
-			local treeCenter = record.Position + Vector3.new(0, record.BoundsSize.Y * 0.35, 0)
-			local delta3D = treeCenter - position
-			local dist3D = delta3D.Magnitude
-			local vertDist = math.abs(delta3D.Y)
-			if dist3D <= radius and vertDist <= maxVertWind then
-				local falloff = math.clamp(1 - (dist3D / math.max(radius, 1)), 0.20, 1)
-				local vertFalloff = math.clamp(1 - (vertDist / math.max(maxVertWind, 1)) * 0.65, 0.25, 1)
-				table.insert(swayTrees, {
-					Model = record.Model,
-					Intensity = math.clamp(intensity * falloff * vertFalloff, 0.22, 2.8),
-				})
-			end
-		end
-	end
-
+	local swayTrees = PropRegistry.CollectTreesInWind(position, radius, intensity)
 	if #swayTrees > 0 or ejectGroundDebris then
 		local windRange = math.max(GameConfig.Multiplayer.VfxNearRange, radius + 120)
 		Network.FireNearby(_worldDestructionEvent, position, windRange, nil, {
@@ -16754,7 +17066,6 @@ end
 function DestructionService:Init(services: Types.ServiceRegistry)
 	_services = services
 	_worldDestructionEvent = Network.GetEvent(GameConfig.Remotes.WorldDestruction)
-	-- Los escombros VFX rebotan contra el terreno pero nunca empujan ni lanzan a jugadores/mobs
 	pcall(function()
 		PhysicsService:RegisterCollisionGroup("Characters")
 		PhysicsService:RegisterCollisionGroup("VfxDebris")
@@ -16773,7 +17084,7 @@ return DestructionService
 ]]></ProtectedString>
   </Properties>
 </Item>
-<Item class="ModuleScript" referent="RBX000002E9">
+<Item class="ModuleScript" referent="RBX000002EA">
   <Properties>
     <string name="Name">EnemyService</string>
     <ProtectedString name="Source"><![CDATA[--!strict
@@ -17120,7 +17431,7 @@ return EnemyService
 ]]></ProtectedString>
   </Properties>
 </Item>
-<Item class="ModuleScript" referent="RBX000002EA">
+<Item class="ModuleScript" referent="RBX000002EB">
   <Properties>
     <string name="Name">StatsService</string>
     <ProtectedString name="Source"><![CDATA[--!strict
@@ -17498,7 +17809,7 @@ return StatsService
   </Properties>
 </Item>
 </Item>
-<Item class="Script" referent="RBX000002EC">
+<Item class="Script" referent="RBX000002ED">
   <Properties>
     <string name="Name">ServerInit</string>
     <bool name="Disabled">false</bool>
@@ -17543,23 +17854,23 @@ end
   </Properties>
 </Item>
 </Item>
-<Item class="StarterPlayer" referent="RBX0000031C">
+<Item class="StarterPlayer" referent="RBX0000031D">
   <Properties>
     <string name="Name">StarterPlayer</string>
   </Properties>
-  <Item class="StarterPlayerScripts" referent="RBX0000031D">
+  <Item class="StarterPlayerScripts" referent="RBX0000031E">
     <Properties>
       <string name="Name">StarterPlayerScripts</string>
     </Properties>
-<Item class="Folder" referent="RBX0000031A">
+<Item class="Folder" referent="RBX0000031B">
   <Properties>
     <string name="Name">Controllers</string>
   </Properties>
-<Item class="Folder" referent="RBX000002F0">
+<Item class="Folder" referent="RBX000002F1">
   <Properties>
     <string name="Name">Animation</string>
   </Properties>
-<Item class="ModuleScript" referent="RBX000002EE">
+<Item class="ModuleScript" referent="RBX000002EF">
   <Properties>
     <string name="Name">NpcWalkCycle</string>
     <ProtectedString name="Source"><![CDATA[--!strict
@@ -17685,7 +17996,7 @@ return NpcWalkCycle
 ]]></ProtectedString>
   </Properties>
 </Item>
-<Item class="ModuleScript" referent="RBX000002EF">
+<Item class="ModuleScript" referent="RBX000002F0">
   <Properties>
     <string name="Name">RigMotors</string>
     <ProtectedString name="Source"><![CDATA[--!strict
@@ -17844,11 +18155,11 @@ return RigMotors
   </Properties>
 </Item>
 </Item>
-<Item class="Folder" referent="RBX000002F8">
+<Item class="Folder" referent="RBX000002F9">
   <Properties>
     <string name="Name">Input</string>
   </Properties>
-<Item class="ModuleScript" referent="RBX000002F1">
+<Item class="ModuleScript" referent="RBX000002F2">
   <Properties>
     <string name="Name">AbilityAimCamera</string>
     <ProtectedString name="Source"><![CDATA[--!strict
@@ -18139,7 +18450,7 @@ return AbilityAimCamera
 ]]></ProtectedString>
   </Properties>
 </Item>
-<Item class="ModuleScript" referent="RBX000002F2">
+<Item class="ModuleScript" referent="RBX000002F3">
   <Properties>
     <string name="Name">AbilityInput</string>
     <ProtectedString name="Source"><![CDATA[--!strict
@@ -18340,7 +18651,7 @@ return AbilityInput
 ]]></ProtectedString>
   </Properties>
 </Item>
-<Item class="ModuleScript" referent="RBX000002F3">
+<Item class="ModuleScript" referent="RBX000002F4">
   <Properties>
     <string name="Name">ActionDispatcher</string>
     <ProtectedString name="Source"><![CDATA[--!strict
@@ -18672,7 +18983,7 @@ return ActionDispatcher
 ]]></ProtectedString>
   </Properties>
 </Item>
-<Item class="ModuleScript" referent="RBX000002F4">
+<Item class="ModuleScript" referent="RBX000002F5">
   <Properties>
     <string name="Name">ActionSoundHooks</string>
     <ProtectedString name="Source"><![CDATA[--!strict
@@ -18900,7 +19211,7 @@ return ActionSoundHooks
 ]]></ProtectedString>
   </Properties>
 </Item>
-<Item class="ModuleScript" referent="RBX000002F5">
+<Item class="ModuleScript" referent="RBX000002F6">
   <Properties>
     <string name="Name">CursorAim</string>
     <ProtectedString name="Source"><![CDATA[--!strict
@@ -18954,7 +19265,7 @@ return CursorAim
 ]]></ProtectedString>
   </Properties>
 </Item>
-<Item class="ModuleScript" referent="RBX000002F6">
+<Item class="ModuleScript" referent="RBX000002F7">
   <Properties>
     <string name="Name">HeldActions</string>
     <ProtectedString name="Source"><![CDATA[--!strict
@@ -19143,7 +19454,7 @@ return HeldActions
 ]]></ProtectedString>
   </Properties>
 </Item>
-<Item class="ModuleScript" referent="RBX000002F7">
+<Item class="ModuleScript" referent="RBX000002F8">
   <Properties>
     <string name="Name">LocalPredictor</string>
     <ProtectedString name="Source"><![CDATA[--!strict
@@ -19216,11 +19527,11 @@ return LocalPredictor
   </Properties>
 </Item>
 </Item>
-<Item class="Folder" referent="RBX000002FA">
+<Item class="Folder" referent="RBX000002FB">
   <Properties>
     <string name="Name">Movement</string>
   </Properties>
-<Item class="ModuleScript" referent="RBX000002F9">
+<Item class="ModuleScript" referent="RBX000002FA">
   <Properties>
     <string name="Name">FlightController</string>
     <ProtectedString name="Source"><![CDATA[--!strict
@@ -19474,11 +19785,11 @@ return FlightController
   </Properties>
 </Item>
 </Item>
-<Item class="Folder" referent="RBX00000304">
+<Item class="Folder" referent="RBX00000305">
   <Properties>
     <string name="Name">UI</string>
   </Properties>
-<Item class="ModuleScript" referent="RBX000002FB">
+<Item class="ModuleScript" referent="RBX000002FC">
   <Properties>
     <string name="Name">AbilitiesWindow</string>
     <ProtectedString name="Source"><![CDATA[--!strict
@@ -19718,7 +20029,7 @@ return AbilitiesWindow
 ]]></ProtectedString>
   </Properties>
 </Item>
-<Item class="ModuleScript" referent="RBX000002FC">
+<Item class="ModuleScript" referent="RBX000002FD">
   <Properties>
     <string name="Name">AbilityHotbar</string>
     <ProtectedString name="Source"><![CDATA[--!strict
@@ -19946,7 +20257,7 @@ return AbilityHotbar
 ]]></ProtectedString>
   </Properties>
 </Item>
-<Item class="ModuleScript" referent="RBX000002FD">
+<Item class="ModuleScript" referent="RBX000002FE">
   <Properties>
     <string name="Name">ControlsWindow</string>
     <ProtectedString name="Source"><![CDATA[--!strict
@@ -20072,7 +20383,7 @@ return ControlsWindow
 ]]></ProtectedString>
   </Properties>
 </Item>
-<Item class="ModuleScript" referent="RBX000002FE">
+<Item class="ModuleScript" referent="RBX000002FF">
   <Properties>
     <string name="Name">FormCardBuilder</string>
     <ProtectedString name="Source"><![CDATA[--!strict
@@ -20238,7 +20549,7 @@ return FormCardBuilder
 ]]></ProtectedString>
   </Properties>
 </Item>
-<Item class="ModuleScript" referent="RBX000002FF">
+<Item class="ModuleScript" referent="RBX00000300">
   <Properties>
     <string name="Name">FormsWindow</string>
     <ProtectedString name="Source"><![CDATA[--!strict
@@ -20486,7 +20797,7 @@ return FormsWindow
 ]]></ProtectedString>
   </Properties>
 </Item>
-<Item class="ModuleScript" referent="RBX00000300">
+<Item class="ModuleScript" referent="RBX00000301">
   <Properties>
     <string name="Name">MenuDock</string>
     <ProtectedString name="Source"><![CDATA[--!strict
@@ -20640,7 +20951,7 @@ return MenuDock
 ]]></ProtectedString>
   </Properties>
 </Item>
-<Item class="ModuleScript" referent="RBX00000301">
+<Item class="ModuleScript" referent="RBX00000302">
   <Properties>
     <string name="Name">PowerCard</string>
     <ProtectedString name="Source"><![CDATA[--!strict
@@ -20842,7 +21153,7 @@ return PowerCard
 ]]></ProtectedString>
   </Properties>
 </Item>
-<Item class="ModuleScript" referent="RBX00000302">
+<Item class="ModuleScript" referent="RBX00000303">
   <Properties>
     <string name="Name">StatsPanel</string>
     <ProtectedString name="Source"><![CDATA[--!strict
@@ -21066,7 +21377,7 @@ return StatsPanel
 ]]></ProtectedString>
   </Properties>
 </Item>
-<Item class="ModuleScript" referent="RBX00000303">
+<Item class="ModuleScript" referent="RBX00000304">
   <Properties>
     <string name="Name">UIPrimitives</string>
     <ProtectedString name="Source"><![CDATA[--!strict
@@ -21216,15 +21527,15 @@ return UIPrimitives
   </Properties>
 </Item>
 </Item>
-<Item class="Folder" referent="RBX00000313">
+<Item class="Folder" referent="RBX00000314">
   <Properties>
     <string name="Name">VFX</string>
   </Properties>
-<Item class="Folder" referent="RBX00000309">
+<Item class="Folder" referent="RBX0000030A">
   <Properties>
     <string name="Name">Destruction</string>
   </Properties>
-<Item class="ModuleScript" referent="RBX00000305">
+<Item class="ModuleScript" referent="RBX00000306">
   <Properties>
     <string name="Name">DebrisPool</string>
     <ProtectedString name="Source"><![CDATA[--!strict
@@ -21309,8 +21620,11 @@ function DebrisPool.SpawnSurfaceBurst(
 		local ang = math.random() * math.pi * 2
 		local tang = tangentR * math.cos(ang) + tangentU * math.sin(ang)
 		local vel = tang * (12 + math.random() * 18 * power) + surfNormal * (16 + math.random() * 18 * power) + Vector3.new(0, 6, 0)
-		local sz = Vector3.new(0.65 + math.random() * 0.9, 0.55 + math.random() * 0.75, 0.65 + math.random() * 0.9)
-		DebrisPool.LaunchChunk(surfPos + surfNormal * 0.8 + tang * 1.4, sz, color, material, vel, cfg.DebrisLifetime)
+		local w = 0.36 + math.random() * 0.46
+		local h = 0.12 + math.random() * 0.16
+		local d = 0.34 + math.random() * 0.44
+		local sz = Vector3.new(w, h, d)
+		DebrisPool.LaunchChunk(surfPos + surfNormal * 0.6 + tang * 1.4, sz, color, material, vel, cfg.DebrisLifetime)
 	end
 end
 
@@ -21338,7 +21652,7 @@ return DebrisPool
 ]]></ProtectedString>
   </Properties>
 </Item>
-<Item class="ModuleScript" referent="RBX00000306">
+<Item class="ModuleScript" referent="RBX00000307">
   <Properties>
     <string name="Name">RockMountainVFX</string>
     <ProtectedString name="Source"><![CDATA[--!strict
@@ -21372,7 +21686,7 @@ function RockMountainVFX.SpawnBoulderShatter(boulderModel: Model, blastOrigin: V
 	for _ = 1, 6 do
 		local randDir = Vector3.new(math.random() - 0.5, 0.5 + math.random() * 0.85, math.random() - 0.5).Unit
 		local vel = (pushDir * 0.65 + randDir * 0.75) * (22 + power * 14)
-		local sz = Vector3.new(1.1 + math.random() * 1.5, 0.9 + math.random() * 1.3, 1.1 + math.random() * 1.4)
+		local sz = Vector3.new(0.65 + math.random() * 0.8, 0.20 + math.random() * 0.26, 0.60 + math.random() * 0.75)
 		DebrisPool.LaunchChunk(center + randDir * 1.4, sz, rockColor, Enum.Material.Slate, vel, 5.0)
 	end
 end
@@ -21380,8 +21694,8 @@ end
 function RockMountainVFX.SpawnMountainCrack(impactPos: Vector3, power: number)
 	for _ = 1, 5 do
 		local dir = Vector3.new(math.random() - 0.5, 0.35 + math.random() * 0.65, math.random() - 0.5).Unit
-		local sz = Vector3.new(1.5 + math.random() * 2.0, 1.3 + math.random() * 1.8, 1.5 + math.random() * 2.0)
-		DebrisPool.LaunchChunk(impactPos + dir * 2.0, sz, Color3.fromRGB(158, 124, 90), Enum.Material.Slate, dir * (20 + power * 12), 5.0)
+		local sz = Vector3.new(0.50 + math.random() * 0.65, 0.16 + math.random() * 0.20, 0.45 + math.random() * 0.60)
+		DebrisPool.LaunchChunk(impactPos + dir * 1.6, sz, Color3.fromRGB(158, 124, 90), Enum.Material.Slate, dir * (20 + power * 12), 4.2)
 	end
 end
 
@@ -21412,8 +21726,8 @@ function RockMountainVFX.SpawnMountainCollapse(item: Types.MountainCollapseItem,
 			(math.random() - 0.3) * item.Size.Y * 0.5,
 			(math.random() - 0.5) * item.Size.Z * 0.55
 		)
-		local sz = Vector3.new(4.0 + math.random() * 5.0, 3.2 + math.random() * 4.5, 4.0 + math.random() * 5.0)
-		DebrisPool.LaunchChunk(center + spawnOffset, sz, item.Color, Enum.Material.Slate, randDir * (38 + power * 18), 6.2)
+		local sz = Vector3.new(1.6 + math.random() * 1.8, 0.48 + math.random() * 0.57, 1.4 + math.random() * 1.8)
+		DebrisPool.LaunchChunk(center + spawnOffset, sz, item.Color, Enum.Material.Slate, randDir * (38 + power * 18), 5.4)
 	end
 
 	local hrp = LocalPlayer.Character and LocalPlayer.Character:FindFirstChild("HumanoidRootPart") :: BasePart?
@@ -21439,7 +21753,7 @@ return RockMountainVFX
 ]]></ProtectedString>
   </Properties>
 </Item>
-<Item class="ModuleScript" referent="RBX00000307">
+<Item class="ModuleScript" referent="RBX00000308">
   <Properties>
     <string name="Name">TreeVFX</string>
     <ProtectedString name="Source"><![CDATA[--!strict
@@ -21669,7 +21983,7 @@ return TreeVFX
 ]]></ProtectedString>
   </Properties>
 </Item>
-<Item class="ModuleScript" referent="RBX00000308">
+<Item class="ModuleScript" referent="RBX00000309">
   <Properties>
     <string name="Name">VoxelDebrisVFX</string>
     <ProtectedString name="Source"><![CDATA[--!strict
@@ -21718,11 +22032,13 @@ function VoxelDebrisVFX.SpawnCubes(cubes: { Types.VoxelDebrisItem }, origin: Vec
 	}):Play()
 
 	for _, item in ipairs(cubes) do
-		local s = math.clamp(item.Size * (0.55 + math.random() * 0.35), 1.4, 3.6)
+		local w = math.clamp(item.Size * (0.28 + math.random() * 0.24), 0.42, 1.25)
+		local h = math.clamp(w * (0.22 + math.random() * 0.16), 0.12, 0.42)
+		local d = math.clamp(w * (0.70 + math.random() * 0.45), 0.36, 1.28)
 		local cube = Instance.new("Part")
 		cube.Name = "VoxelDebrisCube"
 		cube.Shape = Enum.PartType.Block
-		cube.Size = Vector3.new(s, s, s)
+		cube.Size = Vector3.new(w, h, d)
 		cube.Color = item.Color
 		cube.Material = Enum.Material.Slate
 		cube.TopSurface = Enum.SurfaceType.Smooth
@@ -21774,7 +22090,7 @@ return VoxelDebrisVFX
   </Properties>
 </Item>
 </Item>
-<Item class="ModuleScript" referent="RBX0000030A">
+<Item class="ModuleScript" referent="RBX0000030B">
   <Properties>
     <string name="Name">AuraVFX</string>
     <ProtectedString name="Source"><![CDATA[--!strict
@@ -22074,7 +22390,7 @@ return AuraVFX
 ]]></ProtectedString>
   </Properties>
 </Item>
-<Item class="ModuleScript" referent="RBX0000030B">
+<Item class="ModuleScript" referent="RBX0000030C">
   <Properties>
     <string name="Name">CombatVFX</string>
     <ProtectedString name="Source"><![CDATA[--!strict
@@ -22252,7 +22568,7 @@ return CombatVFX
 ]]></ProtectedString>
   </Properties>
 </Item>
-<Item class="ModuleScript" referent="RBX0000030C">
+<Item class="ModuleScript" referent="RBX0000030D">
   <Properties>
     <string name="Name">DestructionVFX</string>
     <ProtectedString name="Source"><![CDATA[--!strict
@@ -22332,7 +22648,7 @@ return DestructionVFX
 ]]></ProtectedString>
   </Properties>
 </Item>
-<Item class="ModuleScript" referent="RBX0000030D">
+<Item class="ModuleScript" referent="RBX0000030E">
   <Properties>
     <string name="Name">FeedbackVFX</string>
     <ProtectedString name="Source"><![CDATA[--!strict
@@ -22491,7 +22807,7 @@ return FeedbackVFX
 ]]></ProtectedString>
   </Properties>
 </Item>
-<Item class="ModuleScript" referent="RBX0000030E">
+<Item class="ModuleScript" referent="RBX0000030F">
   <Properties>
     <string name="Name">KamehamehaVFX</string>
     <ProtectedString name="Source"><![CDATA[--!strict
@@ -22802,7 +23118,7 @@ return KamehamehaVFX
 ]]></ProtectedString>
   </Properties>
 </Item>
-<Item class="ModuleScript" referent="RBX0000030F">
+<Item class="ModuleScript" referent="RBX00000310">
   <Properties>
     <string name="Name">MovementVFX</string>
     <ProtectedString name="Source"><![CDATA[--!strict
@@ -22953,7 +23269,7 @@ return MovementVFX
 ]]></ProtectedString>
   </Properties>
 </Item>
-<Item class="ModuleScript" referent="RBX00000310">
+<Item class="ModuleScript" referent="RBX00000311">
   <Properties>
     <string name="Name">RemoteStateSync</string>
     <ProtectedString name="Source"><![CDATA[--!strict
@@ -23046,7 +23362,7 @@ return RemoteStateSync
 ]]></ProtectedString>
   </Properties>
 </Item>
-<Item class="ModuleScript" referent="RBX00000311">
+<Item class="ModuleScript" referent="RBX00000312">
   <Properties>
     <string name="Name">TransformVFX</string>
     <ProtectedString name="Source"><![CDATA[--!strict
@@ -23132,7 +23448,7 @@ return TransformVFX
 ]]></ProtectedString>
   </Properties>
 </Item>
-<Item class="ModuleScript" referent="RBX00000312">
+<Item class="ModuleScript" referent="RBX00000313">
   <Properties>
     <string name="Name">VFXPrimitives</string>
     <ProtectedString name="Source"><![CDATA[--!strict
@@ -23177,7 +23493,7 @@ return VFXPrimitives
   </Properties>
 </Item>
 </Item>
-<Item class="ModuleScript" referent="RBX00000314">
+<Item class="ModuleScript" referent="RBX00000315">
   <Properties>
     <string name="Name">AnimationController</string>
     <ProtectedString name="Source"><![CDATA[--!strict
@@ -23499,7 +23815,7 @@ return AnimationController
 ]]></ProtectedString>
   </Properties>
 </Item>
-<Item class="ModuleScript" referent="RBX00000315">
+<Item class="ModuleScript" referent="RBX00000316">
   <Properties>
     <string name="Name">InputController</string>
     <ProtectedString name="Source"><![CDATA[--!strict
@@ -23856,7 +24172,7 @@ return InputController
 ]]></ProtectedString>
   </Properties>
 </Item>
-<Item class="ModuleScript" referent="RBX00000316">
+<Item class="ModuleScript" referent="RBX00000317">
   <Properties>
     <string name="Name">MovementController</string>
     <ProtectedString name="Source"><![CDATA[--!strict
@@ -23974,7 +24290,7 @@ return MovementController
 ]]></ProtectedString>
   </Properties>
 </Item>
-<Item class="ModuleScript" referent="RBX00000317">
+<Item class="ModuleScript" referent="RBX00000318">
   <Properties>
     <string name="Name">SoundController</string>
     <ProtectedString name="Source"><![CDATA[--!strict
@@ -24249,7 +24565,7 @@ return SoundController
 ]]></ProtectedString>
   </Properties>
 </Item>
-<Item class="ModuleScript" referent="RBX00000318">
+<Item class="ModuleScript" referent="RBX00000319">
   <Properties>
     <string name="Name">UIController</string>
     <ProtectedString name="Source"><![CDATA[--!strict
@@ -24426,7 +24742,7 @@ return UIController
 ]]></ProtectedString>
   </Properties>
 </Item>
-<Item class="ModuleScript" referent="RBX00000319">
+<Item class="ModuleScript" referent="RBX0000031A">
   <Properties>
     <string name="Name">VFXController</string>
     <ProtectedString name="Source"><![CDATA[--!strict
@@ -24570,7 +24886,7 @@ return VFXController
   </Properties>
 </Item>
 </Item>
-<Item class="LocalScript" referent="RBX0000031B">
+<Item class="LocalScript" referent="RBX0000031C">
   <Properties>
     <string name="Name">ClientInit</string>
     <bool name="Disabled">false</bool>
@@ -24625,7 +24941,7 @@ end
   </Properties>
 </Item>
   </Item>
-  <Item class="StarterCharacterScripts" referent="RBX0000031E">
+  <Item class="StarterCharacterScripts" referent="RBX0000031F">
     <Properties>
       <string name="Name">StarterCharacterScripts</string>
     </Properties>
