@@ -80,8 +80,11 @@ function DebrisPool.SpawnSurfaceBurst(
 		local ang = math.random() * math.pi * 2
 		local tang = tangentR * math.cos(ang) + tangentU * math.sin(ang)
 		local vel = tang * (12 + math.random() * 18 * power) + surfNormal * (16 + math.random() * 18 * power) + Vector3.new(0, 6, 0)
-		local sz = Vector3.new(0.65 + math.random() * 0.9, 0.55 + math.random() * 0.75, 0.65 + math.random() * 0.9)
-		DebrisPool.LaunchChunk(surfPos + surfNormal * 0.8 + tang * 1.4, sz, color, material, vel, cfg.DebrisLifetime)
+		local w = 0.36 + math.random() * 0.46
+		local h = 0.12 + math.random() * 0.16
+		local d = 0.34 + math.random() * 0.44
+		local sz = Vector3.new(w, h, d)
+		DebrisPool.LaunchChunk(surfPos + surfNormal * 0.6 + tang * 1.4, sz, color, material, vel, cfg.DebrisLifetime)
 	end
 end
 

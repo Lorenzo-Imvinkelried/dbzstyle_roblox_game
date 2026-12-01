@@ -44,11 +44,13 @@ function VoxelDebrisVFX.SpawnCubes(cubes: { Types.VoxelDebrisItem }, origin: Vec
 	}):Play()
 
 	for _, item in ipairs(cubes) do
-		local s = math.clamp(item.Size * (0.55 + math.random() * 0.35), 1.4, 3.6)
+		local w = math.clamp(item.Size * (0.28 + math.random() * 0.24), 0.42, 1.25)
+		local h = math.clamp(w * (0.22 + math.random() * 0.16), 0.12, 0.42)
+		local d = math.clamp(w * (0.70 + math.random() * 0.45), 0.36, 1.28)
 		local cube = Instance.new("Part")
 		cube.Name = "VoxelDebrisCube"
 		cube.Shape = Enum.PartType.Block
-		cube.Size = Vector3.new(s, s, s)
+		cube.Size = Vector3.new(w, h, d)
 		cube.Color = item.Color
 		cube.Material = Enum.Material.Slate
 		cube.TopSurface = Enum.SurfaceType.Smooth

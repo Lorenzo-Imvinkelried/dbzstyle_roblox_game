@@ -29,7 +29,7 @@ function RockMountainVFX.SpawnBoulderShatter(boulderModel: Model, blastOrigin: V
 	for _ = 1, 6 do
 		local randDir = Vector3.new(math.random() - 0.5, 0.5 + math.random() * 0.85, math.random() - 0.5).Unit
 		local vel = (pushDir * 0.65 + randDir * 0.75) * (22 + power * 14)
-		local sz = Vector3.new(1.1 + math.random() * 1.5, 0.9 + math.random() * 1.3, 1.1 + math.random() * 1.4)
+		local sz = Vector3.new(0.65 + math.random() * 0.8, 0.20 + math.random() * 0.26, 0.60 + math.random() * 0.75)
 		DebrisPool.LaunchChunk(center + randDir * 1.4, sz, rockColor, Enum.Material.Slate, vel, 5.0)
 	end
 end
@@ -37,8 +37,8 @@ end
 function RockMountainVFX.SpawnMountainCrack(impactPos: Vector3, power: number)
 	for _ = 1, 5 do
 		local dir = Vector3.new(math.random() - 0.5, 0.35 + math.random() * 0.65, math.random() - 0.5).Unit
-		local sz = Vector3.new(1.5 + math.random() * 2.0, 1.3 + math.random() * 1.8, 1.5 + math.random() * 2.0)
-		DebrisPool.LaunchChunk(impactPos + dir * 2.0, sz, Color3.fromRGB(158, 124, 90), Enum.Material.Slate, dir * (20 + power * 12), 5.0)
+		local sz = Vector3.new(0.50 + math.random() * 0.65, 0.16 + math.random() * 0.20, 0.45 + math.random() * 0.60)
+		DebrisPool.LaunchChunk(impactPos + dir * 1.6, sz, Color3.fromRGB(158, 124, 90), Enum.Material.Slate, dir * (20 + power * 12), 4.2)
 	end
 end
 
@@ -69,8 +69,8 @@ function RockMountainVFX.SpawnMountainCollapse(item: Types.MountainCollapseItem,
 			(math.random() - 0.3) * item.Size.Y * 0.5,
 			(math.random() - 0.5) * item.Size.Z * 0.55
 		)
-		local sz = Vector3.new(4.0 + math.random() * 5.0, 3.2 + math.random() * 4.5, 4.0 + math.random() * 5.0)
-		DebrisPool.LaunchChunk(center + spawnOffset, sz, item.Color, Enum.Material.Slate, randDir * (38 + power * 18), 6.2)
+		local sz = Vector3.new(1.6 + math.random() * 1.8, 0.48 + math.random() * 0.57, 1.4 + math.random() * 1.8)
+		DebrisPool.LaunchChunk(center + spawnOffset, sz, item.Color, Enum.Material.Slate, randDir * (38 + power * 18), 5.4)
 	end
 
 	local hrp = LocalPlayer.Character and LocalPlayer.Character:FindFirstChild("HumanoidRootPart") :: BasePart?
